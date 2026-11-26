@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { getItemVariants, parseCartKey } from '../lib/priceUtils';
 import { VegBadge } from './VegBadge';
 
 export function CartPanel({
@@ -42,15 +43,23 @@ export function CartPanel({
     let sub = 0;
     let count = 0;
 
-    for (const [itemId, qty] of Object.entries(cart)) {
+    for (const [cartKey, qty] of Object.entries(cart)) {
       if (!qty || qty <= 0) continue;
       count += qty;
+      const { itemId, variantIndex } = parseCartKey(cartKey);
       const item = itemMap.get(itemId);
       const shop = item ? shopMap.get(item.shopId) : null;
+      const variants = item ? getItemVariants(item) : [];
+      const selectedVariant =
+        variantIndex !== null ? variants[variantIndex] || null : null;
 
-      if (!item || !shop || !shop.isActive || !item.isAvailable) {
+      const variantInvalid =
+        (variantIndex !== null && !selectedVariant) ||
+        (variantIndex === null && variants.length > 1);
+
+      if (!item || !shop || !shop.isActive || !item.isAvailable || variantInvalid) {
         unavailable.push({
-          itemId,
+          cartKey,
           qty,
           name: item?.name || 'Removed item',
           reason:
@@ -58,12 +67,18 @@ export function CartPanel({
               ? 'Item no longer exists'
               : !shop.isActive
               ? `${shop.name} is currently off`
+              : variantInvalid
+              ? 'Selected option updated'
               : 'Out of stock',
         });
         continue;
       }
 
-      const lineTotal = item.price * qty;
+      const unitPrice = selectedVariant ? selectedVariant.price : item.price;
+      const displayName = selectedVariant
+        ? `${item.name} (${selectedVariant.label})`
+        : item.name;
+      const lineTotal = unitPrice * qty;
       sub += lineTotal;
 
       if (!groups.has(shop.id)) {
@@ -75,9 +90,10 @@ export function CartPanel({
         });
       }
       groups.get(shop.id).items.push({
+        cartKey,
         itemId: item.id,
-        name: item.name,
-        price: item.price,
+        name: displayName,
+        price: unitPrice,
         vegType: item.vegType,
         quantity: qty,
         lineTotal,
@@ -217,7 +233,7 @@ export function CartPanel({
                     <p>Some items in your cart are currently unavailable:</p>
                     <ul className="mt-1 space-y-0.5 text-rose-700 list-disc list-inside font-normal">
                       {unavailableEntries.map((u) => (
-                        <li key={u.itemId}>
+                        <li key={u.cartKey}>
                           {u.name} ({u.reason})
                         </li>
                       ))}
@@ -227,7 +243,9 @@ export function CartPanel({
                 <button
                   type="button"
                   onClick={() =>
-                    onRemoveUnavailable(unavailableEntries.map((u) => u.itemId))
+                    onRemoveUnavailable(
+                      unavailableEntries.map((u) => u.cartKey)
+                    )
                   }
                   className="text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 px-2.5 py-1 rounded-lg transition cursor-pointer"
                 >
@@ -256,7 +274,7 @@ export function CartPanel({
                   <div className="space-y-2">
                     {group.items.map((item) => (
                       <div
-                        key={item.itemId}
+                        key={item.cartKey}
                         className="flex items-center justify-between gap-2 text-sm"
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -276,7 +294,7 @@ export function CartPanel({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateQty(item.itemId, item.quantity - 1)
+                                onUpdateQty(item.cartKey, item.quantity - 1)
                               }
                               className="p-1.5 text-nd-text-muted hover:text-nd-primary cursor-pointer"
                               aria-label={`Decrease ${item.name}`}
@@ -289,7 +307,7 @@ export function CartPanel({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateQty(item.itemId, item.quantity + 1)
+                                onUpdateQty(item.cartKey, item.quantity + 1)
                               }
                               className="p-1.5 text-nd-text-muted hover:text-nd-primary cursor-pointer"
                               aria-label={`Increase ${item.name}`}

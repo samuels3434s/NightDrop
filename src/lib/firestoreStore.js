@@ -283,7 +283,11 @@ export async function createMenuItem(itemData) {
     shopId: itemData.shopId,
     name: String(itemData.name || '').trim(),
     price: Math.max(1, Math.round(Number(itemData.price || 0))),
-    category: String(itemData.category || 'Popular').trim(),
+    priceDisplay: String(
+      itemData.priceDisplay || Math.max(1, Math.round(Number(itemData.price || 0)))
+    ).trim(),
+    variants: Array.isArray(itemData.variants) ? itemData.variants : [],
+    category: String(itemData.category || 'Snacks').trim(),
     vegType: ['veg', 'non-veg', 'egg'].includes(itemData.vegType)
       ? itemData.vegType
       : 'veg',

@@ -35,6 +35,11 @@ import {
   updateShop,
   verifyAdminPassword,
 } from './lib/firestoreStore';
+import {
+  formatItemPrice,
+  getItemVariants,
+  parsePriceInput,
+} from './lib/priceUtils';
 import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import { normalizeWhatsAppNumber } from './lib/whatsapp';
 
@@ -51,6 +56,7 @@ const EMPTY_SHOP_FORM = {
 const EMPTY_ITEM_FORM = {
   name: '',
   price: '',
+  variantLabels: '',
   category: 'Snacks',
   vegType: 'veg',
   description: '',
@@ -284,13 +290,26 @@ export default function AdminApp() {
   const handleSaveItem = async (e) => {
     e.preventDefault();
     if (!selectedShopId || !itemForm.name.trim() || !itemForm.price) return;
+
+    const parsedPrice = parsePriceInput(
+      itemForm.price,
+      itemForm.variantLabels
+    );
+    if (!parsedPrice.valid) {
+      setSyncError(parsedPrice.error);
+      return;
+    }
+
+    setSyncError('');
     setSaving(true);
     try {
       if (editingItemId) {
         await updateMenuItem(editingItemId, {
           name: itemForm.name.trim(),
-          price: Math.max(1, Math.round(Number(itemForm.price))),
-          category: itemForm.category.trim() || 'Popular',
+          price: parsedPrice.price,
+          priceDisplay: parsedPrice.priceDisplay,
+          variants: parsedPrice.variants,
+          category: itemForm.category.trim() || 'Snacks',
           vegType: itemForm.vegType,
           description: itemForm.description.trim(),
           isAvailable: itemForm.isAvailable,
@@ -299,6 +318,9 @@ export default function AdminApp() {
       } else {
         await createMenuItem({
           ...itemForm,
+          price: parsedPrice.price,
+          priceDisplay: parsedPrice.priceDisplay,
+          variants: parsedPrice.variants,
           shopId: selectedShopId,
         });
         showToast('Menu item added');
@@ -929,13 +951,12 @@ export default function AdminApp() {
                           required
                         />
                         <input
-                          type="number"
-                          min={1}
+                          type="text"
                           value={itemForm.price}
                           onChange={(e) =>
                             setItemForm({ ...itemForm, price: e.target.value })
                           }
-                          placeholder="Price in ₹ (e.g. 140)"
+                          placeholder="Price in ₹ (e.g. 60 or 60/100)"
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
                           required
                         />
@@ -999,6 +1020,44 @@ export default function AdminApp() {
                           ))}
                         </div>
                       </div>
+
+                      {itemForm.price.includes('/') && (
+                        <div className="rounded-lg bg-nd-muted/60 border border-nd-border p-2.5 space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-nd-text-muted">
+                            Option Labels (optional — defaults to Half / Full or Small / Medium / Large):
+                          </label>
+                          <input
+                            type="text"
+                            value={itemForm.variantLabels}
+                            onChange={(e) =>
+                              setItemForm({
+                                ...itemForm,
+                                variantLabels: e.target.value,
+                              })
+                            }
+                            placeholder="e.g. Half / Full or 6 pcs / 12 pcs"
+                            className="w-full rounded-lg bg-white border border-nd-border px-3 py-1.5 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                          />
+                          {(() => {
+                            const preview = parsePriceInput(
+                              itemForm.price,
+                              itemForm.variantLabels
+                            );
+                            return preview.valid && preview.variants.length > 1 ? (
+                              <p className="text-[11px] text-nd-primary font-bold">
+                                Preview:{' '}
+                                {preview.variants
+                                  .map((v) => `${v.label}: ₹${v.price}`)
+                                  .join(' · ')}
+                              </p>
+                            ) : !preview.valid ? (
+                              <p className="text-[11px] text-rose-700 font-medium">
+                                {preview.error}
+                              </p>
+                            ) : null;
+                          })()}
+                        </div>
+                      )}
 
                       <input
                         type="text"
@@ -1093,7 +1152,7 @@ export default function AdminApp() {
                                     <p className="text-xs text-nd-text-muted mt-0.5">
                                       {item.category} ·{' '}
                                       <span className="font-extrabold text-nd-primary">
-                                        ₹{item.price}
+                                        {formatItemPrice(item)}
                                       </span>
                                     </p>
                                     {item.description && (
@@ -1123,7 +1182,12 @@ export default function AdminApp() {
                                       setEditingItemId(item.id);
                                       setItemForm({
                                         name: item.name,
-                                        price: String(item.price),
+                                        price:
+                                          item.priceDisplay ||
+                                          String(item.price),
+                                        variantLabels: getItemVariants(item)
+                                          .map((v) => v.label)
+                                          .join(' / '),
                                         category: item.category || 'Snacks',
                                         vegType: item.vegType || 'veg',
                                         description: item.description || '',

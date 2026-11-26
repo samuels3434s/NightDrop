@@ -31,6 +31,13 @@ import {
 } from './lib/localUserStore';
 import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import {
+  formatItemPrice,
+  getItemCartCount,
+  getItemVariants,
+  makeCartKey,
+  parseCartKey,
+} from './lib/priceUtils';
+import {
   buildWhatsAppUrl,
   formatWhatsAppOrderMessage,
   generateOrderCode,
@@ -159,13 +166,19 @@ export default function App() {
     const shopMap = new Map(store.shops.map((s) => [s.id, s]));
     let totalItems = 0;
     let subtotal = 0;
-    for (const [id, qty] of Object.entries(cart)) {
+    for (const [cartKey, qty] of Object.entries(cart)) {
       if (!qty || qty <= 0) continue;
       totalItems += qty;
-      const item = itemMap.get(id);
+      const { itemId, variantIndex } = parseCartKey(cartKey);
+      const item = itemMap.get(itemId);
       const shop = item ? shopMap.get(item.shopId) : null;
       if (item && shop && shop.isActive && item.isAvailable) {
-        subtotal += item.price * qty;
+        const variants = getItemVariants(item);
+        const variant =
+          variantIndex !== null ? variants[variantIndex] || null : null;
+        if (variantIndex !== null && !variant) continue;
+        if (variantIndex === null && variants.length > 1) continue;
+        subtotal += (variant ? variant.price : item.price) * qty;
       }
     }
     return { totalItems, subtotal };
@@ -439,7 +452,7 @@ export default function App() {
                     isSearchingOrFiltering || Boolean(expandedShops[shop.id]);
 
                   const shopCartCount = shop.items.reduce(
-                    (sum, item) => sum + (cart[item.id] || 0),
+                    (sum, item) => sum + getItemCartCount(cart, item.id),
                     0
                   );
 
@@ -582,7 +595,8 @@ export default function App() {
                                   isSearchingOrFiltering ||
                                   Boolean(expandedSections[sectionKey]);
                                 const sectionCartCount = catItems.reduce(
-                                  (sum, item) => sum + (cart[item.id] || 0),
+                                  (sum, item) =>
+                                    sum + getItemCartCount(cart, item.id),
                                   0
                                 );
 
@@ -630,7 +644,10 @@ export default function App() {
                                     {isSectionOpen && (
                                       <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3 bg-nd-surface">
                                         {catItems.map((item) => {
-                                          const qty = cart[item.id] || 0;
+                                          const variants = getItemVariants(item);
+                                          const hasVariants = variants.length > 1;
+                                          const singleKey = makeCartKey(item.id);
+                                          const qty = cart[singleKey] || 0;
                                           const canOrder =
                                             shop.isActive &&
                                             item.isAvailable &&
@@ -639,90 +656,189 @@ export default function App() {
                                           return (
                                             <div
                                               key={item.id}
-                                              className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 transition ${
+                                              className={`rounded-xl border p-3.5 flex flex-col gap-3 transition ${
                                                 shop.isActive &&
                                                 item.isAvailable
                                                   ? 'bg-white border-nd-border hover:border-nd-primary/50'
                                                   : 'bg-nd-muted/50 border-nd-border/60 opacity-65'
                                               }`}
                                             >
-                                              <div className="space-y-1 min-w-0">
-                                                <div className="flex items-center gap-2">
-                                                  <VegBadge
-                                                    type={item.vegType}
-                                                  />
-                                                  <h4 className="font-bold text-sm text-nd-text leading-snug">
-                                                    {item.name}
-                                                  </h4>
-                                                </div>
-                                                <p className="text-sm font-extrabold text-nd-primary tabular-nums">
-                                                  ₹{item.price}
-                                                </p>
-                                                {item.description && (
-                                                  <p className="text-xs text-nd-text-muted line-clamp-2">
-                                                    {item.description}
+                                              <div className="flex items-start justify-between gap-3">
+                                                <div className="space-y-1 min-w-0">
+                                                  <div className="flex items-center gap-2">
+                                                    <VegBadge
+                                                      type={item.vegType}
+                                                    />
+                                                    <h4 className="font-bold text-sm text-nd-text leading-snug">
+                                                      {item.name}
+                                                    </h4>
+                                                  </div>
+                                                  <p className="text-sm font-extrabold text-nd-primary tabular-nums">
+                                                    {formatItemPrice(item)}
                                                   </p>
+                                                  {item.description && (
+                                                    <p className="text-xs text-nd-text-muted line-clamp-2">
+                                                      {item.description}
+                                                    </p>
+                                                  )}
+                                                </div>
+
+                                                {!hasVariants && (
+                                                  <div className="shrink-0 pt-0.5">
+                                                    {!shop.isActive ? (
+                                                      <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
+                                                        Shop Off
+                                                      </span>
+                                                    ) : !item.isAvailable ? (
+                                                      <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
+                                                        Out of Stock
+                                                      </span>
+                                                    ) : qty > 0 ? (
+                                                      <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            handleUpdateQty(
+                                                              singleKey,
+                                                              qty - 1
+                                                            )
+                                                          }
+                                                          className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
+                                                          aria-label={`Remove one ${item.name}`}
+                                                        >
+                                                          <Minus className="w-3.5 h-3.5" />
+                                                        </button>
+                                                        <span className="px-2 text-xs tabular-nums">
+                                                          {qty}
+                                                        </span>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            handleUpdateQty(
+                                                              singleKey,
+                                                              qty + 1
+                                                            )
+                                                          }
+                                                          disabled={!canOrder}
+                                                          className="p-2 hover:bg-black/10 rounded-r-xl disabled:opacity-50 cursor-pointer"
+                                                          aria-label={`Add one ${item.name}`}
+                                                        >
+                                                          <Plus className="w-3.5 h-3.5" />
+                                                        </button>
+                                                      </div>
+                                                    ) : (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handleUpdateQty(
+                                                            singleKey,
+                                                            1
+                                                          )
+                                                        }
+                                                        disabled={!canOrder}
+                                                        className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                      >
+                                                        + Add
+                                                      </button>
+                                                    )}
+                                                  </div>
                                                 )}
+
+                                                {hasVariants &&
+                                                  (!shop.isActive ||
+                                                    !item.isAvailable) && (
+                                                    <div className="shrink-0 pt-0.5">
+                                                      <span
+                                                        className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
+                                                          !shop.isActive
+                                                            ? 'text-rose-800 bg-rose-100 border-rose-300'
+                                                            : 'text-nd-text-muted bg-nd-muted border-nd-border'
+                                                        }`}
+                                                      >
+                                                        {!shop.isActive
+                                                          ? 'Shop Off'
+                                                          : 'Out of Stock'}
+                                                      </span>
+                                                    </div>
+                                                  )}
                                               </div>
 
-                                              <div className="shrink-0 pt-0.5">
-                                                {!shop.isActive ? (
-                                                  <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                                    Shop Off
-                                                  </span>
-                                                ) : !item.isAvailable ? (
-                                                  <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
-                                                    Out of Stock
-                                                  </span>
-                                                ) : qty > 0 ? (
-                                                  <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        handleUpdateQty(
-                                                          item.id,
-                                                          qty - 1
-                                                        )
-                                                      }
-                                                      className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
-                                                      aria-label={`Remove one ${item.name}`}
-                                                    >
-                                                      <Minus className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <span className="px-2 text-xs tabular-nums">
-                                                      {qty}
-                                                    </span>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        handleUpdateQty(
-                                                          item.id,
-                                                          qty + 1
-                                                        )
-                                                      }
-                                                      disabled={!canOrder}
-                                                      className="p-2 hover:bg-black/10 rounded-r-xl disabled:opacity-50 cursor-pointer"
-                                                      aria-label={`Add one ${item.name}`}
-                                                    >
-                                                      <Plus className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  </div>
-                                                ) : (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                      handleUpdateQty(
-                                                        item.id,
-                                                        1
-                                                      )
-                                                    }
-                                                    disabled={!canOrder}
-                                                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                                                  >
-                                                    + Add
-                                                  </button>
-                                                )}
-                                              </div>
+                                              {/* Variant Options (Half / Full etc.) */}
+                                              {hasVariants && (
+                                                <div className="space-y-1.5 pt-2 border-t border-nd-border/60">
+                                                  {variants.map((variant, idx) => {
+                                                    const vKey = makeCartKey(
+                                                      item.id,
+                                                      idx
+                                                    );
+                                                    const vQty = cart[vKey] || 0;
+                                                    return (
+                                                      <div
+                                                        key={vKey}
+                                                        className="flex items-center justify-between gap-2 rounded-lg bg-nd-muted/45 px-2.5 py-1.5"
+                                                      >
+                                                        <div className="flex items-center gap-2 text-xs">
+                                                          <span className="font-bold text-nd-text">
+                                                            {variant.label}
+                                                          </span>
+                                                          <span className="font-extrabold text-nd-primary tabular-nums">
+                                                            ₹{variant.price}
+                                                          </span>
+                                                        </div>
+
+                                                        {vQty > 0 ? (
+                                                          <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold">
+                                                            <button
+                                                              type="button"
+                                                              onClick={() =>
+                                                                handleUpdateQty(
+                                                                  vKey,
+                                                                  vQty - 1
+                                                                )
+                                                              }
+                                                              className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
+                                                              aria-label={`Remove one ${item.name} ${variant.label}`}
+                                                            >
+                                                              <Minus className="w-3 h-3" />
+                                                            </button>
+                                                            <span className="px-2 text-[11px] tabular-nums">
+                                                              {vQty}
+                                                            </span>
+                                                            <button
+                                                              type="button"
+                                                              onClick={() =>
+                                                                handleUpdateQty(
+                                                                  vKey,
+                                                                  vQty + 1
+                                                                )
+                                                              }
+                                                              disabled={!canOrder}
+                                                              className="p-1.5 hover:bg-black/10 rounded-r-lg disabled:opacity-50 cursor-pointer"
+                                                              aria-label={`Add one ${item.name} ${variant.label}`}
+                                                            >
+                                                              <Plus className="w-3 h-3" />
+                                                            </button>
+                                                          </div>
+                                                        ) : (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              handleUpdateQty(
+                                                                vKey,
+                                                                1
+                                                              )
+                                                            }
+                                                            disabled={!canOrder}
+                                                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                          >
+                                                            + Add
+                                                          </button>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  })}
+                                                </div>
+                                              )}
                                             </div>
                                           );
                                         })}

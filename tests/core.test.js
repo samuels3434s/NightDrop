@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  formatItemPrice,
+  getItemCartCount,
+  makeCartKey,
+  parseCartKey,
+  parsePriceInput,
+} from '../src/lib/priceUtils.js';
+import {
   getEffectiveDeliveryStatus,
   isWithinScheduleWindow,
 } from '../src/lib/timeUtils.js';
@@ -95,4 +102,43 @@ test('getEffectiveDeliveryStatus respects manual_on, manual_off, and auto_830pm'
     ).isOpen,
     true
   );
+});
+
+test('parsePriceInput supports single prices and slash-separated variant prices', () => {
+  const single = parsePriceInput('60');
+  assert.equal(single.valid, true);
+  assert.equal(single.price, 60);
+  assert.equal(single.priceDisplay, '60');
+  assert.deepEqual(single.variants, []);
+
+  const halfFull = parsePriceInput('60/100');
+  assert.equal(halfFull.valid, true);
+  assert.equal(halfFull.price, 60);
+  assert.equal(halfFull.priceDisplay, '60/100');
+  assert.deepEqual(halfFull.variants, [
+    { label: 'Half', price: 60 },
+    { label: 'Full', price: 100 },
+  ]);
+
+  const custom = parsePriceInput('50 / 90 / 130', '6 pcs / 10 pcs / 16 pcs');
+  assert.equal(custom.valid, true);
+  assert.deepEqual(custom.variants, [
+    { label: '6 pcs', price: 50 },
+    { label: '10 pcs', price: 90 },
+    { label: '16 pcs', price: 130 },
+  ]);
+
+  assert.equal(parsePriceInput('60/abc').valid, false);
+  assert.equal(
+    formatItemPrice({ price: 60, priceDisplay: '60/100' }),
+    '₹60 / ₹100'
+  );
+});
+
+test('cart keys support variant indices and item count aggregation', () => {
+  const k0 = makeCartKey('item1', 0);
+  const k1 = makeCartKey('item1', 1);
+  assert.deepEqual(parseCartKey(k0), { itemId: 'item1', variantIndex: 0 });
+  assert.deepEqual(parseCartKey('item2'), { itemId: 'item2', variantIndex: null });
+  assert.equal(getItemCartCount({ [k0]: 2, [k1]: 1, item2: 5 }, 'item1'), 3);
 });
