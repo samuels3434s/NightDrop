@@ -872,7 +872,7 @@ export default function App() {
                                                               <Plus className="w-3 h-3" />
                                                             </button>
                                                           </div>
-                                                        ) : (
+                                                        ) : canOrder ? (
                                                           <button
                                                             type="button"
                                                             onClick={() =>
@@ -881,11 +881,14 @@ export default function App() {
                                                                 1
                                                               )
                                                             }
-                                                            disabled={!canOrder}
-                                                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg transition cursor-pointer"
                                                           >
                                                             + Add
                                                           </button>
+                                                        ) : (
+                                                          <span className="text-[11px] font-semibold text-nd-text-muted">
+                                                            Unavailable
+                                                          </span>
                                                         )}
                                                       </div>
                                                     );

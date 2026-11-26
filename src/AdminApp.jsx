@@ -994,9 +994,11 @@ export default function AdminApp() {
                       </h2>
                       <p className="text-xs text-nd-text-muted">
                         {selectedShop.location} ·{' '}
-                        {selectedShop.isActive
+                        {!selectedShop.isActive
+                          ? 'Shop deliveries OFF'
+                          : deliveryStatus.isOpen
                           ? 'Shop deliveries ON'
-                          : 'Shop deliveries OFF'}
+                          : 'Shop ON (Global deliveries paused)'}
                       </p>
                     </div>
                     <button
