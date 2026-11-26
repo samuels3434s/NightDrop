@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -51,6 +52,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [vegFilter, setVegFilter] = useState('all'); // 'all' | 'veg' | 'non-veg' | 'egg'
   const [selectedShopId, setSelectedShopId] = useState('all');
+  const [expandedShops, setExpandedShops] = useState({});
+  const [expandedSections, setExpandedSections] = useState({});
 
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -369,7 +372,13 @@ export default function App() {
                     <button
                       key={shop.id}
                       type="button"
-                      onClick={() => setSelectedShopId(shop.id)}
+                      onClick={() => {
+                        setSelectedShopId(shop.id);
+                        setExpandedShops((prev) => ({
+                          ...prev,
+                          [shop.id]: true,
+                        }));
+                      }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
                         selectedShopId === shop.id
                           ? 'bg-nd-accent text-nd-accent-fg border-nd-accent'
@@ -415,7 +424,7 @@ export default function App() {
                 </p>
               </div>
             ) : (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {shopsWithFilteredItems.map((shop) => {
                   const itemsByCategory = new Map();
                   for (const item of shop.items) {
@@ -423,6 +432,47 @@ export default function App() {
                     if (!itemsByCategory.has(cat)) itemsByCategory.set(cat, []);
                     itemsByCategory.get(cat).push(item);
                   }
+                  const sections = Array.from(itemsByCategory.entries());
+                  const isSearchingOrFiltering =
+                    Boolean(searchQuery.trim()) || vegFilter !== 'all';
+                  const isShopOpen =
+                    isSearchingOrFiltering || Boolean(expandedShops[shop.id]);
+
+                  const shopCartCount = shop.items.reduce(
+                    (sum, item) => sum + (cart[item.id] || 0),
+                    0
+                  );
+
+                  const toggleShop = () => {
+                    setExpandedShops((prev) => ({
+                      ...prev,
+                      [shop.id]: !prev[shop.id],
+                    }));
+                  };
+
+                  const toggleSection = (category) => {
+                    const key = `${shop.id}::${category}`;
+                    setExpandedSections((prev) => ({
+                      ...prev,
+                      [key]: !prev[key],
+                    }));
+                  };
+
+                  const allSectionsExpanded =
+                    sections.length > 0 &&
+                    sections.every(
+                      ([cat]) => expandedSections[`${shop.id}::${cat}`]
+                    );
+
+                  const toggleAllSections = () => {
+                    setExpandedSections((prev) => {
+                      const next = { ...prev };
+                      for (const [cat] of sections) {
+                        next[`${shop.id}::${cat}`] = !allSectionsExpanded;
+                      }
+                      return next;
+                    });
+                  };
 
                   return (
                     <section
@@ -430,12 +480,19 @@ export default function App() {
                       className={`rounded-2xl border transition overflow-hidden shadow-sm ${
                         shop.isActive
                           ? 'bg-nd-surface border-nd-border'
-                          : 'bg-nd-muted/40 border-nd-border/70 opacity-80'
+                          : 'bg-nd-muted/40 border-nd-border/70 opacity-85'
                       }`}
                     >
-                      {/* Shop Header */}
-                      <div className="p-4 sm:p-5 border-b border-nd-border bg-nd-muted/70 flex flex-wrap items-start justify-between gap-3">
-                        <div className="space-y-1">
+                      {/* Clickable Shop Header Dropdown */}
+                      <button
+                        type="button"
+                        onClick={toggleShop}
+                        aria-expanded={isShopOpen}
+                        className={`w-full text-left p-4 sm:p-5 bg-nd-muted/70 hover:bg-nd-muted transition flex items-center justify-between gap-3 cursor-pointer ${
+                          isShopOpen ? 'border-b border-nd-border' : ''
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <h2 className="text-base sm:text-lg font-extrabold text-nd-text">
                               {shop.name}
@@ -451,6 +508,11 @@ export default function App() {
                                 ? 'Accepting Orders'
                                 : 'Deliveries Off'}
                             </span>
+                            {shopCartCount > 0 && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-primary text-nd-primary-fg">
+                                {shopCartCount} in cart
+                              </span>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs text-nd-text-muted">
                             <span className="inline-flex items-center gap-1 font-medium">
@@ -459,6 +521,13 @@ export default function App() {
                             </span>
                             <span>·</span>
                             <span>{shop.category}</span>
+                            <span>·</span>
+                            <span className="font-semibold text-nd-text">
+                              {sections.length}{' '}
+                              {sections.length === 1 ? 'section' : 'sections'} ·{' '}
+                              {shop.items.length}{' '}
+                              {shop.items.length === 1 ? 'item' : 'items'}
+                            </span>
                           </div>
                           {shop.description && (
                             <p className="text-xs text-nd-text-muted pt-0.5">
@@ -466,119 +535,206 @@ export default function App() {
                             </p>
                           )}
                         </div>
-                      </div>
 
-                      {/* Shop Menu Items */}
-                      <div className="p-4 sm:p-5 space-y-5">
-                        {shop.items.length === 0 ? (
-                          <p className="text-xs text-nd-text-muted italic">
-                            No menu items match the current filter in this shop.
-                          </p>
-                        ) : (
-                          Array.from(itemsByCategory.entries()).map(
-                            ([category, catItems]) => (
-                              <div key={category} className="space-y-2.5">
-                                <h3 className="text-xs font-extrabold uppercase tracking-wider text-nd-primary">
-                                  {category}
-                                </h3>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                  {catItems.map((item) => {
-                                    const qty = cart[item.id] || 0;
-                                    const canOrder =
-                                      shop.isActive &&
-                                      item.isAvailable &&
-                                      deliveryStatus.isOpen;
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="hidden sm:inline-block text-xs font-bold text-nd-primary">
+                            {isShopOpen ? 'Hide Menu' : 'View Menu'}
+                          </span>
+                          <span
+                            className={`w-8 h-8 rounded-xl border border-nd-border bg-nd-surface flex items-center justify-center text-nd-text transition-transform duration-200 ${
+                              isShopOpen ? 'rotate-180' : ''
+                            }`}
+                          >
+                            <ChevronDown className="w-4 h-4" />
+                          </span>
+                        </div>
+                      </button>
 
-                                    return (
-                                      <div
-                                        key={item.id}
-                                        className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 transition ${
-                                          shop.isActive && item.isAvailable
-                                            ? 'bg-white border-nd-border hover:border-nd-primary/50'
-                                            : 'bg-nd-muted/50 border-nd-border/60 opacity-65'
-                                        }`}
-                                      >
-                                        <div className="space-y-1 min-w-0">
-                                          <div className="flex items-center gap-2">
-                                            <VegBadge type={item.vegType} />
-                                            <h4 className="font-bold text-sm text-nd-text leading-snug">
-                                              {item.name}
-                                            </h4>
-                                          </div>
-                                          <p className="text-sm font-extrabold text-nd-primary tabular-nums">
-                                            ₹{item.price}
-                                          </p>
-                                          {item.description && (
-                                            <p className="text-xs text-nd-text-muted line-clamp-2">
-                                              {item.description}
-                                            </p>
-                                          )}
-                                        </div>
-
-                                        <div className="shrink-0 pt-0.5">
-                                          {!shop.isActive ? (
-                                            <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                              Shop Off
-                                            </span>
-                                          ) : !item.isAvailable ? (
-                                            <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
-                                              Out of Stock
-                                            </span>
-                                          ) : qty > 0 ? (
-                                            <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleUpdateQty(
-                                                    item.id,
-                                                    qty - 1
-                                                  )
-                                                }
-                                                className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
-                                                aria-label={`Remove one ${item.name}`}
-                                              >
-                                                <Minus className="w-3.5 h-3.5" />
-                                              </button>
-                                              <span className="px-2 text-xs tabular-nums">
-                                                {qty}
-                                              </span>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleUpdateQty(
-                                                    item.id,
-                                                    qty + 1
-                                                  )
-                                                }
-                                                disabled={!canOrder}
-                                                className="p-2 hover:bg-black/10 rounded-r-xl disabled:opacity-50 cursor-pointer"
-                                                aria-label={`Add one ${item.name}`}
-                                              >
-                                                <Plus className="w-3.5 h-3.5" />
-                                              </button>
-                                            </div>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handleUpdateQty(item.id, 1)
-                                              }
-                                              disabled={!canOrder}
-                                              className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                                            >
-                                              + Add
-                                            </button>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
+                      {/* Collapsible Shop Sections & Menu */}
+                      {isShopOpen && (
+                        <div className="p-4 sm:p-5 space-y-3">
+                          {shop.items.length === 0 ? (
+                            <p className="text-xs text-nd-text-muted italic">
+                              No menu items match the current filter in this shop.
+                            </p>
+                          ) : (
+                            <>
+                              {sections.length > 1 && !isSearchingOrFiltering && (
+                                <div className="flex items-center justify-between pb-1">
+                                  <span className="text-xs font-medium text-nd-text-muted">
+                                    Tap a section to open its items
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={toggleAllSections}
+                                    className="text-xs font-bold text-nd-primary hover:underline cursor-pointer"
+                                  >
+                                    {allSectionsExpanded
+                                      ? 'Collapse all'
+                                      : 'Expand all'}
+                                  </button>
                                 </div>
-                              </div>
-                            )
-                          )
-                        )}
-                      </div>
+                              )}
+
+                              {sections.map(([category, catItems]) => {
+                                const sectionKey = `${shop.id}::${category}`;
+                                const isSectionOpen =
+                                  isSearchingOrFiltering ||
+                                  Boolean(expandedSections[sectionKey]);
+                                const sectionCartCount = catItems.reduce(
+                                  (sum, item) => sum + (cart[item.id] || 0),
+                                  0
+                                );
+
+                                return (
+                                  <div
+                                    key={category}
+                                    className="rounded-xl border border-nd-border overflow-hidden bg-nd-muted/35"
+                                  >
+                                    {/* Section Dropdown Trigger */}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSection(category)}
+                                      aria-expanded={isSectionOpen}
+                                      className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left bg-nd-muted/75 hover:bg-nd-muted transition cursor-pointer ${
+                                        isSectionOpen
+                                          ? 'border-b border-nd-border'
+                                          : ''
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                        <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-nd-primary">
+                                          {category}
+                                        </h3>
+                                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-surface border border-nd-border text-nd-text-muted">
+                                          {catItems.length}{' '}
+                                          {catItems.length === 1
+                                            ? 'item'
+                                            : 'items'}
+                                        </span>
+                                        {sectionCartCount > 0 && (
+                                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-accent text-nd-accent-fg">
+                                            {sectionCartCount} added
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <ChevronDown
+                                        className={`w-4 h-4 text-nd-text-muted shrink-0 transition-transform duration-200 ${
+                                          isSectionOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </button>
+
+                                    {/* Items inside Section */}
+                                    {isSectionOpen && (
+                                      <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3 bg-nd-surface">
+                                        {catItems.map((item) => {
+                                          const qty = cart[item.id] || 0;
+                                          const canOrder =
+                                            shop.isActive &&
+                                            item.isAvailable &&
+                                            deliveryStatus.isOpen;
+
+                                          return (
+                                            <div
+                                              key={item.id}
+                                              className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 transition ${
+                                                shop.isActive &&
+                                                item.isAvailable
+                                                  ? 'bg-white border-nd-border hover:border-nd-primary/50'
+                                                  : 'bg-nd-muted/50 border-nd-border/60 opacity-65'
+                                              }`}
+                                            >
+                                              <div className="space-y-1 min-w-0">
+                                                <div className="flex items-center gap-2">
+                                                  <VegBadge
+                                                    type={item.vegType}
+                                                  />
+                                                  <h4 className="font-bold text-sm text-nd-text leading-snug">
+                                                    {item.name}
+                                                  </h4>
+                                                </div>
+                                                <p className="text-sm font-extrabold text-nd-primary tabular-nums">
+                                                  ₹{item.price}
+                                                </p>
+                                                {item.description && (
+                                                  <p className="text-xs text-nd-text-muted line-clamp-2">
+                                                    {item.description}
+                                                  </p>
+                                                )}
+                                              </div>
+
+                                              <div className="shrink-0 pt-0.5">
+                                                {!shop.isActive ? (
+                                                  <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
+                                                    Shop Off
+                                                  </span>
+                                                ) : !item.isAvailable ? (
+                                                  <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
+                                                    Out of Stock
+                                                  </span>
+                                                ) : qty > 0 ? (
+                                                  <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleUpdateQty(
+                                                          item.id,
+                                                          qty - 1
+                                                        )
+                                                      }
+                                                      className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
+                                                      aria-label={`Remove one ${item.name}`}
+                                                    >
+                                                      <Minus className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <span className="px-2 text-xs tabular-nums">
+                                                      {qty}
+                                                    </span>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleUpdateQty(
+                                                          item.id,
+                                                          qty + 1
+                                                        )
+                                                      }
+                                                      disabled={!canOrder}
+                                                      className="p-2 hover:bg-black/10 rounded-r-xl disabled:opacity-50 cursor-pointer"
+                                                      aria-label={`Add one ${item.name}`}
+                                                    >
+                                                      <Plus className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  </div>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleUpdateQty(
+                                                        item.id,
+                                                        1
+                                                      )
+                                                    }
+                                                    disabled={!canOrder}
+                                                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                  >
+                                                    + Add
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </>
+                          )}
+                        </div>
+                      )}
                     </section>
                   );
                 })}

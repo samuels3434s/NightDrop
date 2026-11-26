@@ -51,11 +51,22 @@ const EMPTY_SHOP_FORM = {
 const EMPTY_ITEM_FORM = {
   name: '',
   price: '',
-  category: 'Popular',
+  category: 'Snacks',
   vegType: 'veg',
   description: '',
   isAvailable: true,
 };
+
+const DEFAULT_SECTIONS = [
+  'Starters',
+  'Snacks',
+  'Sizzlers',
+  'Maggi & Noodles',
+  'Rolls & Momos',
+  'Main Course',
+  'Beverages',
+  'Desserts',
+];
 
 export default function AdminApp() {
   const [store, setStore] = useState({
@@ -913,7 +924,7 @@ export default function AdminApp() {
                           onChange={(e) =>
                             setItemForm({ ...itemForm, name: e.target.value })
                           }
-                          placeholder="Item Name (e.g. Cheese Maggi)"
+                          placeholder="Item Name (e.g. Paneer Sizzler)"
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
                           required
                         />
@@ -924,7 +935,7 @@ export default function AdminApp() {
                           onChange={(e) =>
                             setItemForm({ ...itemForm, price: e.target.value })
                           }
-                          placeholder="Price in ₹ (e.g. 60)"
+                          placeholder="Price in ₹ (e.g. 140)"
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
                           required
                         />
@@ -937,8 +948,9 @@ export default function AdminApp() {
                               category: e.target.value,
                             })
                           }
-                          placeholder="Category (e.g. Maggi, Rolls, Drinks)"
+                          placeholder="Section (e.g. Snacks, Sizzlers, Starters)"
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                          required
                         />
                         <select
                           value={itemForm.vegType}
@@ -954,6 +966,38 @@ export default function AdminApp() {
                           <option value="egg">Egg</option>
                           <option value="non-veg">Non-Veg</option>
                         </select>
+                      </div>
+
+                      {/* Quick Section Picker Chips */}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-semibold text-nd-text-muted">
+                          Quick Section Picker (or type your own above):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Array.from(
+                            new Set([
+                              ...selectedShopItems
+                                .map((m) => m.category)
+                                .filter(Boolean),
+                              ...DEFAULT_SECTIONS,
+                            ])
+                          ).map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() =>
+                                setItemForm({ ...itemForm, category: sec })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                itemForm.category === sec
+                                  ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                                  : 'bg-nd-muted/70 text-nd-text-muted border-nd-border hover:text-nd-text'
+                              }`}
+                            >
+                              {sec}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <input
@@ -1006,85 +1050,103 @@ export default function AdminApp() {
                     </form>
                   )}
 
-                  {/* Menu Item List */}
+                  {/* Menu Item List Grouped by Section */}
                   {selectedShopItems.length === 0 ? (
                     <p className="text-xs text-nd-text-muted text-center py-8">
                       No menu items in {selectedShop.name} yet. Click{' '}
                       <strong>+ Add Menu Item</strong> above.
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {selectedShopItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className={`rounded-xl border p-3.5 space-y-2.5 ${
-                            item.isAvailable
-                              ? 'bg-nd-surface border-nd-border'
-                              : 'bg-nd-muted/60 border-nd-border/60 opacity-70'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <VegBadge type={item.vegType} />
-                                <p className="font-bold text-sm text-nd-text truncate">
-                                  {item.name}
-                                </p>
-                              </div>
-                              <p className="text-xs text-nd-text-muted mt-0.5">
-                                {item.category} ·{' '}
-                                <span className="font-extrabold text-nd-primary">
-                                  ₹{item.price}
-                                </span>
-                              </p>
-                              {item.description && (
-                                <p className="text-[11px] text-nd-text-muted mt-1 line-clamp-2">
-                                  {item.description}
-                                </p>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => handleToggleItem(item)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer ${
-                                item.isAvailable
-                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                  : 'bg-nd-muted text-nd-text-muted border-nd-border'
-                              }`}
-                            >
-                              {item.isAvailable ? 'In Stock' : 'Out'}
-                            </button>
+                    <div className="space-y-4">
+                      {Array.from(
+                        selectedShopItems.reduce((acc, item) => {
+                          const sec = item.category || 'Menu';
+                          if (!acc.has(sec)) acc.set(sec, []);
+                          acc.get(sec).push(item);
+                          return acc;
+                        }, new Map())
+                      ).map(([sectionName, sectionItems]) => (
+                        <div key={sectionName} className="space-y-2.5">
+                          <div className="flex items-center justify-between border-b border-nd-border/70 pb-1.5">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-nd-primary">
+                              {sectionName} ({sectionItems.length})
+                            </h3>
                           </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {sectionItems.map((item) => (
+                              <div
+                                key={item.id}
+                                className={`rounded-xl border p-3.5 space-y-2.5 ${
+                                  item.isAvailable
+                                    ? 'bg-nd-surface border-nd-border'
+                                    : 'bg-nd-muted/60 border-nd-border/60 opacity-70'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <VegBadge type={item.vegType} />
+                                      <p className="font-bold text-sm text-nd-text truncate">
+                                        {item.name}
+                                      </p>
+                                    </div>
+                                    <p className="text-xs text-nd-text-muted mt-0.5">
+                                      {item.category} ·{' '}
+                                      <span className="font-extrabold text-nd-primary">
+                                        ₹{item.price}
+                                      </span>
+                                    </p>
+                                    {item.description && (
+                                      <p className="text-[11px] text-nd-text-muted mt-1 line-clamp-2">
+                                        {item.description}
+                                      </p>
+                                    )}
+                                  </div>
 
-                          <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-nd-border/60">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingItemId(item.id);
-                                setItemForm({
-                                  name: item.name,
-                                  price: String(item.price),
-                                  category: item.category || 'Popular',
-                                  vegType: item.vegType || 'veg',
-                                  description: item.description || '',
-                                  isAvailable: item.isAvailable,
-                                });
-                                setShowItemForm(true);
-                              }}
-                              className="text-[11px] text-nd-text-muted hover:text-nd-text flex items-center gap-1 px-2 py-1 rounded hover:bg-nd-muted cursor-pointer font-medium"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteItem(item)}
-                              className="text-[11px] text-nd-text-muted hover:text-nd-primary flex items-center gap-1 px-2 py-1 rounded hover:bg-nd-muted cursor-pointer font-medium"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Delete
-                            </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleItem(item)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer ${
+                                      item.isAvailable
+                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                        : 'bg-nd-muted text-nd-text-muted border-nd-border'
+                                    }`}
+                                  >
+                                    {item.isAvailable ? 'In Stock' : 'Out'}
+                                  </button>
+                                </div>
+
+                                <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-nd-border/60">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingItemId(item.id);
+                                      setItemForm({
+                                        name: item.name,
+                                        price: String(item.price),
+                                        category: item.category || 'Snacks',
+                                        vegType: item.vegType || 'veg',
+                                        description: item.description || '',
+                                        isAvailable: item.isAvailable,
+                                      });
+                                      setShowItemForm(true);
+                                    }}
+                                    className="text-[11px] text-nd-text-muted hover:text-nd-text flex items-center gap-1 px-2 py-1 rounded hover:bg-nd-muted cursor-pointer font-medium"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteItem(item)}
+                                    className="text-[11px] text-nd-text-muted hover:text-nd-primary flex items-center gap-1 px-2 py-1 rounded hover:bg-nd-muted cursor-pointer font-medium"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       ))}
