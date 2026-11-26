@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+/*
+ * NightDrop Color Palette Tokens
+ * ------------------------------
+ * Primary: #E23E2D
+ * Accent:  #FFB800
+ * Surface: #FFFBF5
+ * Muted:   #F6EAD9
+ * Text:    #231F20
+ */
+:root {
+  --nd-bg: #fffbf5;
+  --nd-surface: #fffbf5;
+  --nd-muted: #f6ead9;
+  --nd-border: #e5d4be;
+  --nd-text: #231f20;
+  --nd-text-muted: #6b5d57;
+  --nd-primary: #e23e2d;
+  --nd-primary-hover: #c93222;
+  --nd-primary-fg: #ffffff;
+  --nd-accent: #ffb800;
+  --nd-accent-hover: #e6a600;
+  --nd-accent-fg: #231f20;
+  --nd-success: #15803d;
+  --nd-danger: #be123c;
+}
+
+@theme {
+  --color-nd-bg: var(--nd-bg);
+  --color-nd-surface: var(--nd-surface);
+  --color-nd-muted: var(--nd-muted);
+  --color-nd-elevated: var(--nd-muted);
+  --color-nd-border: var(--nd-border);
+  --color-nd-text: var(--nd-text);
+  --color-nd-text-muted: var(--nd-text-muted);
+  --color-nd-primary: var(--nd-primary);
+  --color-nd-primary-hover: var(--nd-primary-hover);
+  --color-nd-primary-fg: var(--nd-primary-fg);
+  --color-nd-accent: var(--nd-accent);
+  --color-nd-accent-hover: var(--nd-accent-hover);
+  --color-nd-accent-fg: var(--nd-accent-fg);
+  --color-nd-success: var(--nd-success);
+  --color-nd-danger: var(--nd-danger);
+}
+
+html,
+body {
+  background-color: var(--nd-surface);
+  color: var(--nd-text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* Hide scrollbar for horizontal filter bars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
