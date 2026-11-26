@@ -35,6 +35,7 @@ const INITIAL_LOCAL_STATE = {
   config: DEFAULT_CONFIG,
   shops: [],
   menuItems: [],
+  suggestions: [],
 };
 
 // Lightweight deterministic hash fallback when crypto.subtle is unavailable (e.g. non-HTTPS LAN testing)
@@ -84,6 +85,7 @@ function readLocalStore() {
       config: { ...DEFAULT_CONFIG, ...(parsed.config || {}) },
       shops: Array.isArray(parsed.shops) ? parsed.shops : [],
       menuItems: Array.isArray(parsed.menuItems) ? parsed.menuItems : [],
+      suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
     };
   } catch {
     return structuredClone(INITIAL_LOCAL_STATE);
@@ -328,4 +330,88 @@ export async function deleteMenuItem(itemId) {
     return;
   }
   await deleteDoc(doc(firestore, 'menuItems', itemId));
+}
+
+export async function createSuggestion({ message, senderName = '' }) {
+  const cleanMessage = String(message || '').trim().slice(0, 800);
+  if (!cleanMessage) {
+    throw new Error('Please write a suggestion before sending.');
+  }
+
+  const payload = {
+    message: cleanMessage,
+    senderName: String(senderName || '').trim().slice(0, 80),
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    const created = { id: makeLocalId('sug'), ...payload };
+    state.suggestions.unshift(created);
+    writeLocalStore(state);
+    return created;
+  }
+
+  const ref = await addDoc(collection(firestore, 'suggestions'), payload);
+  return { id: ref.id, ...payload };
+}
+
+export function subscribeSuggestions(onChange, onError) {
+  const sortNewest = (list) =>
+    [...list].sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+
+  if (!isFirebaseConfigured || !firestore) {
+    const emit = () => onChange(sortNewest(readLocalStore().suggestions));
+    emit();
+
+    const handleStorage = (e) => {
+      if (e.key === LOCAL_STORE_KEY) emit();
+    };
+    window.addEventListener('storage', handleStorage);
+
+    let channel = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(CHANNEL_NAME);
+      channel.onmessage = () => emit();
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      if (channel) channel.close();
+    };
+  }
+
+  return onSnapshot(
+    collection(firestore, 'suggestions'),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      onChange(sortNewest(items));
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export async function updateSuggestion(id, patch) {
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.suggestions = state.suggestions.map((s) =>
+      s.id === id ? { ...s, ...patch } : s
+    );
+    writeLocalStore(state);
+    return;
+  }
+  await updateDoc(doc(firestore, 'suggestions', id), patch);
+}
+
+export async function deleteSuggestion(id) {
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.suggestions = state.suggestions.filter((s) => s.id !== id);
+    writeLocalStore(state);
+    return;
+  }
+  await deleteDoc(doc(firestore, 'suggestions', id));
 }

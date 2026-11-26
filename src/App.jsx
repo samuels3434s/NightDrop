@@ -6,12 +6,14 @@ import {
   Copy,
   ExternalLink,
   History,
+  Lightbulb,
   MapPin,
   MessageCircle,
   Minus,
   Moon,
   Plus,
   Search,
+  Send,
   ShoppingBag,
   Store,
   Trash2,
@@ -19,7 +21,11 @@ import {
 } from 'lucide-react';
 import { CartPanel } from './components/CartPanel';
 import { VegBadge } from './components/VegBadge';
-import { DEFAULT_CONFIG, subscribeStore } from './lib/firestoreStore';
+import {
+  createSuggestion,
+  DEFAULT_CONFIG,
+  subscribeStore,
+} from './lib/firestoreStore';
 import {
   appendOrderHistory,
   clearOrderHistory,
@@ -66,6 +72,13 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  // Private suggestion box state
+  const [suggestionName, setSuggestionName] = useState('');
+  const [suggestionText, setSuggestionText] = useState('');
+  const [suggestionSending, setSuggestionSending] = useState(false);
+  const [suggestionSent, setSuggestionSent] = useState(false);
+  const [suggestionError, setSuggestionError] = useState('');
 
   useEffect(() => {
     const unsub = subscribeStore(
@@ -229,6 +242,31 @@ export default function App() {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Clipboard blocked
+    }
+  };
+
+  const handleSubmitSuggestion = async (e) => {
+    e.preventDefault();
+    setSuggestionError('');
+    if (!suggestionText.trim()) {
+      setSuggestionError('Please enter your suggestion first.');
+      return;
+    }
+    setSuggestionSending(true);
+    try {
+      await createSuggestion({
+        message: suggestionText,
+        senderName: suggestionName,
+      });
+      setSuggestionText('');
+      setSuggestionName('');
+      setSuggestionSent(true);
+    } catch (err) {
+      setSuggestionError(
+        err?.message || 'Could not send suggestion right now. Please try again.'
+      );
+    } finally {
+      setSuggestionSending(false);
     }
   };
 
@@ -875,6 +913,80 @@ export default function App() {
             />
           </aside>
         </div>
+
+        {/* Private Suggestions Box */}
+        <section className="mt-8 rounded-2xl bg-nd-muted/75 border border-nd-border p-4 sm:p-6">
+          <div className="max-w-2xl space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-nd-accent text-nd-accent-fg flex items-center justify-center shrink-0">
+                <Lightbulb className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-nd-text">
+                  Suggestions &amp; Requests
+                </h2>
+                <p className="text-xs text-nd-text-muted mt-0.5">
+                  Want a new shop, specific item, or have feedback? Send it directly here — it goes privately to us (not through WhatsApp).
+                </p>
+              </div>
+            </div>
+
+            {suggestionSent ? (
+              <div className="rounded-xl bg-emerald-100 border border-emerald-300 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                  <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    Thanks! Your suggestion has been received privately.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSuggestionSent(false)}
+                  className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                >
+                  Send another
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitSuggestion} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={suggestionName}
+                  onChange={(e) => setSuggestionName(e.target.value)}
+                  placeholder="Your name or contact (optional — leave blank to stay anonymous)"
+                  maxLength={80}
+                  className="w-full rounded-xl bg-white border border-nd-border px-3.5 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                />
+                <textarea
+                  rows={3}
+                  value={suggestionText}
+                  onChange={(e) => setSuggestionText(e.target.value)}
+                  placeholder="e.g. Please add momos from Gokalpur Gate, or open till 2 AM on weekends..."
+                  maxLength={800}
+                  required
+                  className="w-full rounded-xl bg-white border border-nd-border px-3.5 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary resize-none"
+                />
+
+                {suggestionError && (
+                  <p className="text-xs font-medium text-rose-800 bg-rose-100 border border-rose-300 rounded-lg px-3 py-2">
+                    {suggestionError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={suggestionSending}
+                  className="inline-flex items-center gap-2 rounded-xl bg-nd-primary hover:bg-nd-primary-hover disabled:opacity-50 text-nd-primary-fg font-bold px-4 py-2.5 text-xs sm:text-sm transition cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>
+                    {suggestionSending ? 'Sending...' : 'Send Suggestion'}
+                  </span>
+                </button>
+              </form>
+            )}
+          </div>
+        </section>
       </main>
 
       {/* Mobile Sticky Bottom Cart Bar */}

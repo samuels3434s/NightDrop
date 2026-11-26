@@ -10,6 +10,7 @@ import {
   Lock,
   LogOut,
   MapPin,
+  MessageSquare,
   Moon,
   Plus,
   Power,
@@ -27,12 +28,15 @@ import {
   DEFAULT_CONFIG,
   deleteMenuItem,
   deleteShop,
+  deleteSuggestion,
   getDefaultAdminPassword,
   hashPassword,
   subscribeStore,
+  subscribeSuggestions,
   updateConfig,
   updateMenuItem,
   updateShop,
+  updateSuggestion,
   verifyAdminPassword,
 } from './lib/firestoreStore';
 import {
@@ -92,8 +96,9 @@ export default function AdminApp() {
   const [authError, setAuthError] = useState('');
 
   // Navigation & selection
-  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'settings'
+  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'suggestions' | 'settings'
   const [selectedShopId, setSelectedShopId] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
 
   // Shop form state
   const [showShopForm, setShowShopForm] = useState(false);
@@ -152,6 +157,15 @@ export default function AdminApp() {
   }, []);
 
   useEffect(() => {
+    if (!unlocked) return;
+    const unsub = subscribeSuggestions(
+      (list) => setSuggestions(list),
+      (err) => setSyncError(err?.message || 'Failed to load suggestions.')
+    );
+    return unsub;
+  }, [unlocked]);
+
+  useEffect(() => {
     if (store.shops.length === 0) {
       setSelectedShopId(null);
       return;
@@ -164,6 +178,30 @@ export default function AdminApp() {
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2600);
+  };
+
+  const unreadSuggestionsCount = useMemo(
+    () => suggestions.filter((s) => !s.isRead).length,
+    [suggestions]
+  );
+
+  const handleToggleSuggestionRead = async (sug) => {
+    try {
+      await updateSuggestion(sug.id, { isRead: !sug.isRead });
+      showToast(sug.isRead ? 'Marked as unread' : 'Marked as read');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to update suggestion.');
+    }
+  };
+
+  const handleDeleteSuggestion = async (sug) => {
+    if (!window.confirm('Delete this suggestion?')) return;
+    try {
+      await deleteSuggestion(sug.id);
+      showToast('Suggestion deleted');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to delete suggestion.');
+    }
   };
 
   const deliveryStatus = useMemo(
@@ -678,6 +716,24 @@ export default function AdminApp() {
           >
             <Store className="w-4 h-4" />
             <span>Shops & Menus ({store.shops.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('suggestions')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              activeTab === 'suggestions'
+                ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                : 'bg-nd-muted text-nd-text-muted border-nd-border hover:text-nd-text'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Suggestions ({suggestions.length})</span>
+            {unreadSuggestionsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-nd-accent text-nd-accent-fg">
+                {unreadSuggestionsCount} new
+              </span>
+            )}
           </button>
 
           <button
@@ -1222,7 +1278,83 @@ export default function AdminApp() {
           </div>
         )}
 
-        {/* Tab 2: Settings */}
+        {/* Tab 2: Private Suggestions Inbox */}
+        {activeTab === 'suggestions' && (
+          <div className="max-w-3xl rounded-2xl bg-nd-muted/60 border border-nd-border p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nd-border pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-nd-text flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-nd-primary" />
+                  Customer Suggestions ({suggestions.length})
+                </h2>
+                <p className="text-xs text-nd-text-muted">
+                  Private requests and feedback submitted from the storefront bottom form.
+                </p>
+              </div>
+            </div>
+
+            {suggestions.length === 0 ? (
+              <p className="text-xs text-nd-text-muted text-center py-10">
+                No suggestions yet. When students submit feedback or shop requests on the storefront, they will appear here privately.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {suggestions.map((sug) => (
+                  <div
+                    key={sug.id}
+                    className={`rounded-xl border p-4 space-y-2.5 transition ${
+                      sug.isRead
+                        ? 'bg-nd-surface/70 border-nd-border opacity-80'
+                        : 'bg-nd-surface border-nd-primary/50 shadow-sm'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-extrabold text-nd-text">
+                          {sug.senderName || 'Anonymous'}
+                        </span>
+                        {!sug.isRead && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-nd-accent text-nd-accent-fg">
+                            NEW
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-nd-text-muted">
+                        {sug.createdAt
+                          ? new Date(sug.createdAt).toLocaleString()
+                          : ''}
+                      </span>
+                    </div>
+
+                    <p className="text-sm text-nd-text whitespace-pre-wrap leading-relaxed">
+                      {sug.message}
+                    </p>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-nd-border/60">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSuggestionRead(sug)}
+                        className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-nd-border bg-nd-muted hover:bg-nd-border/60 text-nd-text cursor-pointer"
+                      >
+                        {sug.isRead ? 'Mark Unread' : 'Mark Read'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSuggestion(sug)}
+                        className="text-[11px] font-bold px-2.5 py-1 rounded-lg text-nd-text-muted hover:text-nd-primary hover:bg-nd-muted flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Settings */}
         {activeTab === 'settings' && (
           <form
             onSubmit={handleSaveSettings}
