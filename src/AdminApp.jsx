@@ -48,6 +48,8 @@ import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import { normalizeWhatsAppNumber } from './lib/whatsapp';
 
 const SESSION_AUTH_KEY = 'nightdrop_admin_unlocked_v1';
+const LAST_SECTION_KEY = 'nightdrop_admin_last_section_v1';
+const LAST_VEG_KEY = 'nightdrop_admin_last_veg_v1';
 
 const EMPTY_SHOP_FORM = {
   name: '',
@@ -66,6 +68,33 @@ const EMPTY_ITEM_FORM = {
   description: '',
   isAvailable: true,
 };
+
+function getRememberedItemDefaults() {
+  try {
+    const category = window.localStorage.getItem(LAST_SECTION_KEY) || 'Snacks';
+    const veg = window.localStorage.getItem(LAST_VEG_KEY) || 'veg';
+    return {
+      ...EMPTY_ITEM_FORM,
+      category,
+      vegType: ['veg', 'egg', 'non-veg'].includes(veg) ? veg : 'veg',
+    };
+  } catch {
+    return EMPTY_ITEM_FORM;
+  }
+}
+
+function rememberItemGenre(category, vegType) {
+  try {
+    if (category && category.trim()) {
+      window.localStorage.setItem(LAST_SECTION_KEY, category.trim());
+    }
+    if (['veg', 'egg', 'non-veg'].includes(vegType)) {
+      window.localStorage.setItem(LAST_VEG_KEY, vegType);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DEFAULT_SECTIONS = [
   'Starters',
@@ -108,7 +137,7 @@ export default function AdminApp() {
   // Item form state
   const [showItemForm, setShowItemForm] = useState(false);
   const [editingItemId, setEditingItemId] = useState(null);
-  const [itemForm, setItemForm] = useState(EMPTY_ITEM_FORM);
+  const [itemForm, setItemForm] = useState(() => getRememberedItemDefaults());
 
   // Fee display label & Settings state
   const [feeLabelInput, setFeeLabelInput] = useState('As low as ₹20');
@@ -363,9 +392,10 @@ export default function AdminApp() {
         });
         showToast('Menu item added');
       }
+      rememberItemGenre(itemForm.category, itemForm.vegType);
       setShowItemForm(false);
       setEditingItemId(null);
-      setItemForm(EMPTY_ITEM_FORM);
+      setItemForm(getRememberedItemDefaults());
     } catch (err) {
       setSyncError(err?.message || 'Failed to save menu item.');
     } finally {
@@ -973,7 +1003,7 @@ export default function AdminApp() {
                       type="button"
                       onClick={() => {
                         setEditingItemId(null);
-                        setItemForm(EMPTY_ITEM_FORM);
+                        setItemForm(getRememberedItemDefaults());
                         setShowItemForm((v) => !v);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-3.5 py-2 text-xs transition cursor-pointer"
@@ -1019,24 +1049,32 @@ export default function AdminApp() {
                         <input
                           type="text"
                           value={itemForm.category}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!editingItemId) {
+                              rememberItemGenre(val, itemForm.vegType);
+                            }
                             setItemForm({
                               ...itemForm,
-                              category: e.target.value,
-                            })
-                          }
+                              category: val,
+                            });
+                          }}
                           placeholder="Section (e.g. Snacks, Sizzlers, Starters)"
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
                           required
                         />
                         <select
                           value={itemForm.vegType}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!editingItemId) {
+                              rememberItemGenre(itemForm.category, val);
+                            }
                             setItemForm({
                               ...itemForm,
-                              vegType: e.target.value,
-                            })
-                          }
+                              vegType: val,
+                            });
+                          }}
                           className="rounded-lg bg-white border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
                         >
                           <option value="veg">Veg</option>
@@ -1062,9 +1100,12 @@ export default function AdminApp() {
                             <button
                               key={sec}
                               type="button"
-                              onClick={() =>
-                                setItemForm({ ...itemForm, category: sec })
-                              }
+                              onClick={() => {
+                                if (!editingItemId) {
+                                  rememberItemGenre(sec, itemForm.vegType);
+                                }
+                                setItemForm({ ...itemForm, category: sec });
+                              }}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                                 itemForm.category === sec
                                   ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
