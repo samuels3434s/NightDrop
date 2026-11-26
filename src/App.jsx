@@ -438,7 +438,9 @@ export default function App() {
                     >
                       <span
                         className={`w-2 h-2 rounded-full ${
-                          shop.isActive ? 'bg-emerald-600' : 'bg-rose-600'
+                          deliveryStatus.isOpen && shop.isActive
+                            ? 'bg-emerald-600'
+                            : 'bg-rose-600'
                         }`}
                       />
                       <span>{shop.name}</span>
@@ -525,11 +527,14 @@ export default function App() {
                     });
                   };
 
+                  const shopEffectivelyOpen =
+                    deliveryStatus.isOpen && shop.isActive;
+
                   return (
                     <section
                       key={shop.id}
                       className={`rounded-2xl border transition overflow-hidden shadow-sm ${
-                        shop.isActive
+                        shopEffectivelyOpen
                           ? 'bg-nd-surface border-nd-border'
                           : 'bg-nd-muted/40 border-nd-border/70 opacity-85'
                       }`}
@@ -550,12 +555,14 @@ export default function App() {
                             </h2>
                             <span
                               className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                                shop.isActive
+                                shopEffectivelyOpen
                                   ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                   : 'bg-rose-100 text-rose-800 border-rose-300'
                               }`}
                             >
-                              {shop.isActive
+                              {!deliveryStatus.isOpen
+                                ? 'Deliveries Paused'
+                                : shop.isActive
                                 ? 'Accepting Orders'
                                 : 'Deliveries Off'}
                             </span>
@@ -723,7 +730,11 @@ export default function App() {
 
                                                 {!hasVariants && (
                                                   <div className="shrink-0 pt-0.5">
-                                                    {!shop.isActive ? (
+                                                    {!deliveryStatus.isOpen ? (
+                                                      <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
+                                                        Paused
+                                                      </span>
+                                                    ) : !shop.isActive ? (
                                                       <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
                                                         Shop Off
                                                       </span>
@@ -783,17 +794,21 @@ export default function App() {
                                                 )}
 
                                                 {hasVariants &&
-                                                  (!shop.isActive ||
+                                                  (!deliveryStatus.isOpen ||
+                                                    !shop.isActive ||
                                                     !item.isAvailable) && (
                                                     <div className="shrink-0 pt-0.5">
                                                       <span
                                                         className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
+                                                          !deliveryStatus.isOpen ||
                                                           !shop.isActive
                                                             ? 'text-rose-800 bg-rose-100 border-rose-300'
                                                             : 'text-nd-text-muted bg-nd-muted border-nd-border'
                                                         }`}
                                                       >
-                                                        {!shop.isActive
+                                                        {!deliveryStatus.isOpen
+                                                          ? 'Paused'
+                                                          : !shop.isActive
                                                           ? 'Shop Off'
                                                           : 'Out of Stock'}
                                                       </span>
