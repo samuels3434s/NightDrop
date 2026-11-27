@@ -2,6 +2,8 @@ node_modules
 dist
 dist-storefront
 dist-admin
+backups
+shops
 .netlify
 .env
 .env.local
