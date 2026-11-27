@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -93,6 +94,7 @@ export default function App() {
   const [shopSearch, setShopSearch] = useState('');
   const [vegFilter, setVegFilter] = useState('all'); // 'all' | 'veg' | 'non-veg' | 'egg'
   const [activeSection, setActiveSection] = useState('all');
+  const [expandedSections, setExpandedSections] = useState({});
 
   // Custom order form state inside dedicated shop page
   const [customName, setCustomName] = useState('');
@@ -156,6 +158,7 @@ export default function App() {
     setShopSearch('');
     setVegFilter('all');
     setActiveSection('all');
+    setExpandedSections({});
     setCustomName('');
     setCustomQty(1);
     setCustomNote('');
@@ -899,7 +902,7 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Open Menu Sections (No Dropdowns!) */}
+                    {/* Collapsible Section Dropdowns inside the Dedicated Shop Page */}
                     {activeShopSections.groupedSections.length === 0 ? (
                       <div className="rounded-2xl bg-nd-muted/50 border border-nd-border p-8 text-center space-y-2">
                         <p className="text-sm font-bold text-nd-text">
@@ -910,21 +913,110 @@ export default function App() {
                         </p>
                       </div>
                     ) : (
-                      <div className="space-y-6">
-                        {activeShopSections.groupedSections.map(
-                          ([sectionName, catItems]) => (
-                            <section key={sectionName} className="space-y-3">
-                              <div className="flex items-center justify-between border-b border-nd-border pb-2">
-                                <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wider text-nd-primary">
-                                  {sectionName}
-                                </h3>
-                                <span className="text-xs font-bold text-nd-text-muted">
-                                  {catItems.length}{' '}
-                                  {catItems.length === 1 ? 'item' : 'items'}
-                                </span>
-                              </div>
+                      (() => {
+                        const isFilteringShop =
+                          Boolean(shopSearch.trim()) ||
+                          vegFilter !== 'all' ||
+                          activeSection !== 'all' ||
+                          activeShopSections.groupedSections.length === 1;
 
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        const allExpanded =
+                          activeShopSections.groupedSections.length > 0 &&
+                          activeShopSections.groupedSections.every(
+                            ([sec]) =>
+                              expandedSections[`${activeShop.id}::${sec}`]
+                          );
+
+                        const toggleSection = (sec) => {
+                          const key = `${activeShop.id}::${sec}`;
+                          setExpandedSections((prev) => ({
+                            ...prev,
+                            [key]: !prev[key],
+                          }));
+                        };
+
+                        const toggleAllSections = () => {
+                          setExpandedSections((prev) => {
+                            const next = { ...prev };
+                            for (const [sec] of activeShopSections.groupedSections) {
+                              next[`${activeShop.id}::${sec}`] = !allExpanded;
+                            }
+                            return next;
+                          });
+                        };
+
+                        return (
+                          <div className="space-y-3">
+                            {activeShopSections.groupedSections.length > 1 &&
+                              !isFilteringShop && (
+                                <div className="flex items-center justify-between px-1">
+                                  <span className="text-xs font-medium text-nd-text-muted">
+                                    Tap a section to open its menu
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={toggleAllSections}
+                                    className="text-xs font-bold text-nd-primary hover:underline cursor-pointer"
+                                  >
+                                    {allExpanded ? 'Collapse all' : 'Expand all'}
+                                  </button>
+                                </div>
+                              )}
+
+                            {activeShopSections.groupedSections.map(
+                              ([sectionName, catItems]) => {
+                                const sectionKey = `${activeShop.id}::${sectionName}`;
+                                const isSectionOpen =
+                                  isFilteringShop ||
+                                  Boolean(expandedSections[sectionKey]);
+                                const sectionCartCount = catItems.reduce(
+                                  (sum, item) =>
+                                    sum + getItemCartCount(cart, item.id),
+                                  0
+                                );
+
+                                return (
+                                  <section
+                                    key={sectionName}
+                                    className="rounded-2xl border border-nd-border overflow-hidden bg-nd-surface shadow-xs"
+                                  >
+                                    {/* Section Dropdown Trigger */}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSection(sectionName)}
+                                      aria-expanded={isSectionOpen}
+                                      className={`w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left bg-nd-muted/75 hover:bg-nd-muted transition cursor-pointer ${
+                                        isSectionOpen
+                                          ? 'border-b border-nd-border'
+                                          : ''
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                        <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wider text-nd-primary">
+                                          {sectionName}
+                                        </h3>
+                                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-surface border border-nd-border text-nd-text-muted">
+                                          {catItems.length}{' '}
+                                          {catItems.length === 1
+                                            ? 'item'
+                                            : 'items'}
+                                        </span>
+                                        {sectionCartCount > 0 && (
+                                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-accent text-nd-accent-fg">
+                                            {sectionCartCount} added
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <ChevronDown
+                                        className={`w-4 h-4 text-nd-text-muted shrink-0 transition-transform duration-200 ${
+                                          isSectionOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </button>
+
+                                    {isSectionOpen && (
+                                      <div className="p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-3 bg-nd-surface">
                                 {catItems.map((item) => {
                                   const variants = getItemVariants(item);
                                   const hasVariants = variants.length > 1;
@@ -1120,10 +1212,14 @@ export default function App() {
                                   );
                                 })}
                               </div>
-                            </section>
-                          )
-                        )}
-                      </div>
+                                    )}
+                                  </section>
+                                );
+                              }
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
 
                     {/* Custom Order Area inside the Dedicated Shop Page */}
