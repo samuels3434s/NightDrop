@@ -149,6 +149,7 @@ export default function AdminApp() {
     scheduleStart: '20:30',
     scheduleEnd: '02:00',
     closedMessage: '',
+    allowCustomShopOrders: true,
     newPassword: '',
   });
   const [toast, setToast] = useState('');
@@ -170,6 +171,7 @@ export default function AdminApp() {
           scheduleStart: data.config.scheduleStart || '20:30',
           scheduleEnd: data.config.scheduleEnd || '02:00',
           closedMessage: data.config.closedMessage || '',
+          allowCustomShopOrders: data.config.allowCustomShopOrders !== false,
         }));
       },
       (err) => {
@@ -440,6 +442,7 @@ export default function AdminApp() {
         closedMessage:
           settingsForm.closedMessage.trim() ||
           'Deliveries are currently paused.',
+        allowCustomShopOrders: settingsForm.allowCustomShopOrders !== false,
       };
 
       if (settingsForm.newPassword.trim()) {
@@ -1516,6 +1519,23 @@ export default function AdminApp() {
                 className="w-full rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text focus:outline-none focus:border-nd-primary resize-none"
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-semibold text-nd-text cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsForm.allowCustomShopOrders !== false}
+                onChange={(e) =>
+                  setSettingsForm({
+                    ...settingsForm,
+                    allowCustomShopOrders: e.target.checked,
+                  })
+                }
+                className="accent-nd-primary w-4 h-4"
+              />
+              <span>
+                Allow Custom Orders from any unlisted shop on the Home Page
+              </span>
+            </label>
 
             <div className="pt-2 border-t border-nd-border">
               <label className="flex items-center gap-1.5 text-xs font-medium text-nd-text-muted mb-1">

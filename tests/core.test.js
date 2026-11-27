@@ -176,4 +176,41 @@ test('formatWhatsAppOrderMessage formats custom order items cleanly', () => {
 
   assert.match(msg, /\[CUSTOM\] Sprite 750ml x2 \(Chilled\) — Price on WhatsApp/);
   assert.match(msg, /Custom Items \+ Delivery Fee/);
+  assert.match(msg, /50% of the delivery fee is deducted/);
+});
+
+test('formatWhatsAppOrderMessage tags custom unlisted shops', () => {
+  const msg = formatWhatsAppOrderMessage({
+    brandName: 'NightDrop',
+    orderCode: 'ND-8P3Q',
+    customer: {
+      name: 'Kabir',
+      phone: '9876543210',
+      location: 'Mastana Chowk',
+      address: 'Hostel 3, Room 19',
+      notes: '',
+    },
+    groupedShops: [
+      {
+        shopId: 'custom:punjab daawat',
+        shopName: 'Punjab Daawat',
+        shopLocation: 'Mastana Chowk',
+        isCustomShop: true,
+        items: [
+          {
+            isCustom: true,
+            name: 'Aloo Paratha',
+            note: 'With curd',
+            quantity: 2,
+          },
+        ],
+      },
+    ],
+    subtotal: 0,
+    hasCustomItems: true,
+    deliveryFeeLabel: 'As low as ₹20',
+  });
+
+  assert.match(msg, /\*Punjab Daawat\* \(Mastana Chowk\) \[Custom Shop\]/);
+  assert.match(msg, /\[CUSTOM\] Aloo Paratha x2 \(With curd\)/);
 });

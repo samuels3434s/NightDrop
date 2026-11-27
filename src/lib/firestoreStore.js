@@ -28,6 +28,7 @@ export const DEFAULT_CONFIG = {
     'Deliveries are currently paused. Late-night orders run after 8:30 PM!',
   deliveryFeeLabel: 'As low as ₹20',
   operatingHoursLabel: 'After 8:30 PM',
+  allowCustomShopOrders: true,
   adminPasswordHash: '',
 };
 

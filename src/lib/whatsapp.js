@@ -42,7 +42,8 @@ export function formatWhatsAppOrderMessage({
 
   let detectedCustom = hasCustomItems;
   for (const group of groupedShops) {
-    lines.push(`*${group.shopName}* (${group.shopLocation})`);
+    const customTag = group.isCustomShop ? ' [Custom Shop]' : '';
+    lines.push(`*${group.shopName}* (${group.shopLocation})${customTag}`);
     for (const item of group.items) {
       if (item.isCustom) {
         detectedCustom = true;
@@ -84,6 +85,12 @@ export function formatWhatsAppOrderMessage({
     '',
     `Please confirm item availability, exact delivery fee, and share UPI / QR here so I can pay before dispatch.`
   );
+
+  if (detectedCustom) {
+    lines.push(
+      `_Custom order policy: If an item is unavailable after verification, 50% of the delivery fee is deducted and the remaining amount is refunded._`
+    );
+  }
 
   return lines.join('\n');
 }

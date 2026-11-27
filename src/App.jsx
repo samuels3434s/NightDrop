@@ -89,6 +89,14 @@ export default function App() {
   const [customNote, setCustomNote] = useState('');
   const [customAddedFlash, setCustomAddedFlash] = useState(false);
 
+  // Custom order from ANY unlisted shop (Home Page)
+  const [anyShopName, setAnyShopName] = useState('');
+  const [anyShopLocation, setAnyShopLocation] = useState('');
+  const [anyItemName, setAnyItemName] = useState('');
+  const [anyQty, setAnyQty] = useState(1);
+  const [anyNote, setAnyNote] = useState('');
+  const [anyAddedFlash, setAnyAddedFlash] = useState(false);
+
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [submittedOrder, setSubmittedOrder] = useState(null);
@@ -324,6 +332,11 @@ export default function App() {
     return customItems.filter((c) => c.shopId === activeShop.id);
   }, [activeShop, customItems]);
 
+  const unlistedCustomItems = useMemo(
+    () => customItems.filter((c) => !c.shopId),
+    [customItems]
+  );
+
   const cartSummary = useMemo(() => {
     const itemMap = new Map(store.menuItems.map((m) => [m.id, m]));
     const shopMap = new Map(store.shops.map((s) => [s.id, s]));
@@ -350,6 +363,12 @@ export default function App() {
     for (const custom of customItems) {
       if (!custom || !custom.quantity || custom.quantity <= 0) continue;
       totalItems += custom.quantity;
+      if (!custom.shopId) {
+        if (store.config.allowCustomShopOrders !== false) {
+          customCount += custom.quantity;
+        }
+        continue;
+      }
       const shop = shopMap.get(custom.shopId);
       if (shop && shop.isActive) {
         customCount += custom.quantity;
@@ -357,7 +376,49 @@ export default function App() {
     }
 
     return { totalItems, subtotal, customCount };
-  }, [cart, customItems, store.menuItems, store.shops]);
+  }, [
+    cart,
+    customItems,
+    store.menuItems,
+    store.shops,
+    store.config.allowCustomShopOrders,
+  ]);
+
+  const handleAddAnyShopCustomItem = (e) => {
+    e.preventDefault();
+    if (
+      !deliveryStatus.isOpen ||
+      store.config.allowCustomShopOrders === false
+    ) {
+      return;
+    }
+    const cleanShop = anyShopName.trim();
+    const cleanItem = anyItemName.trim();
+    if (cleanShop.length < 2 || cleanItem.length < 2) return;
+
+    const newEntry = {
+      id: `cust_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      shopId: null,
+      customShopName: cleanShop,
+      customShopLocation:
+        anyShopLocation.trim() || 'Gokalpur – Mastana Chowk',
+      name: cleanItem,
+      quantity: Math.max(1, Math.min(50, Math.round(Number(anyQty) || 1))),
+      note: anyNote.trim(),
+    };
+
+    setCustomItems((prev) => {
+      const next = [...prev, newEntry];
+      saveCustomCart(next);
+      return next;
+    });
+
+    setAnyItemName('');
+    setAnyQty(1);
+    setAnyNote('');
+    setAnyAddedFlash(true);
+    setTimeout(() => setAnyAddedFlash(false), 2000);
+  };
 
   const handleAddCustomItem = (e) => {
     e.preventDefault();
@@ -1100,18 +1161,29 @@ export default function App() {
               /* ==================== HOME PAGE: SHOPS DIRECTORY ==================== */
               <>
                 <div className="rounded-2xl bg-nd-muted border border-nd-border p-3.5 space-y-2">
-                  <div className="relative">
-                    <Search className="w-4 h-4 text-nd-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={homeSearch}
-                      onChange={(e) => setHomeSearch(e.target.value)}
-                      placeholder="Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)"
-                      className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
-                    />
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-nd-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={homeSearch}
+                        onChange={(e) => setHomeSearch(e.target.value)}
+                        placeholder="Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)"
+                        className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                      />
+                    </div>
+                    {store.config.allowCustomShopOrders !== false && (
+                      <a
+                        href="#any-shop-custom-order"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-nd-accent hover:bg-nd-accent-hover text-nd-accent-fg font-bold px-3.5 py-2.5 text-xs whitespace-nowrap transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-nd-primary" />
+                        <span>Order from Any Shop</span>
+                      </a>
+                    )}
                   </div>
                   <p className="text-[11px] text-nd-text-muted px-0.5">
-                    Tap any shop to open its full menu &amp; custom order page.
+                    Tap any shop to open its full menu, or use Custom Order below for any shop between Gokalpur &amp; Mastana Chowk.
                   </p>
                 </div>
 
@@ -1234,6 +1306,194 @@ export default function App() {
                       );
                     })}
                   </div>
+                )}
+
+                {/* Global Custom Order Section (Order from Any Unlisted Shop) */}
+                {store.config.allowCustomShopOrders !== false && (
+                  <section
+                    id="any-shop-custom-order"
+                    className="rounded-2xl bg-nd-muted/75 border-2 border-dashed border-nd-accent p-4 sm:p-6 space-y-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-nd-accent text-nd-accent-fg flex items-center justify-center shrink-0">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h2 className="text-base sm:text-lg font-extrabold text-nd-text">
+                          Custom Order — Order from Any Shop
+                        </h2>
+                        <p className="text-xs text-nd-text-muted leading-relaxed">
+                          Want something from a restaurant or shop not listed above (for example, <strong>Aloo Paratha from Punjab Daawat</strong>)? Enter the shop &amp; item below — we verify the shop &amp; item, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-nd-surface border border-nd-border p-3 text-[11px] text-nd-text-muted space-y-1">
+                      <p className="font-bold text-nd-text">
+                        How Verification &amp; Refunds Work:
+                      </p>
+                      <p>
+                        • We call/check that the shop is genuine and the item is available before dispatch.
+                      </p>
+                      <p>
+                        • If an item turns out to be unavailable, <strong>50% of the delivery fee is deducted and the remaining amount is refunded</strong>.
+                      </p>
+                    </div>
+
+                    <form
+                      onSubmit={handleAddAnyShopCustomItem}
+                      className="space-y-2.5"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input
+                          type="text"
+                          value={anyShopName}
+                          onChange={(e) => setAnyShopName(e.target.value)}
+                          disabled={!deliveryStatus.isOpen}
+                          placeholder="Shop Name * (e.g. Punjab Daawat)"
+                          className="rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                          required
+                        />
+                        <input
+                          type="text"
+                          value={anyShopLocation}
+                          onChange={(e) => setAnyShopLocation(e.target.value)}
+                          disabled={!deliveryStatus.isOpen}
+                          placeholder="Shop Location (e.g. Mastana Chowk, Gokalpur)"
+                          className="rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                        />
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          type="text"
+                          value={anyItemName}
+                          onChange={(e) => setAnyItemName(e.target.value)}
+                          disabled={!deliveryStatus.isOpen}
+                          placeholder="Item Name * (e.g. Aloo Paratha, Cold Coffee)"
+                          className="flex-1 rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                          required
+                        />
+                        <div className="flex items-center justify-between sm:justify-start gap-2 rounded-xl bg-white border border-nd-border px-2 py-1">
+                          <span className="text-xs font-semibold text-nd-text-muted pl-1">
+                            Qty:
+                          </span>
+                          <div className="flex items-center">
+                            <button
+                              type="button"
+                              disabled={!deliveryStatus.isOpen}
+                              onClick={() =>
+                                setAnyQty((q) => Math.max(1, q - 1))
+                              }
+                              className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="px-2 text-xs font-bold tabular-nums">
+                              {anyQty}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!deliveryStatus.isOpen}
+                              onClick={() =>
+                                setAnyQty((q) => Math.min(50, q + 1))
+                              }
+                              className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={anyNote}
+                        onChange={(e) => setAnyNote(e.target.value)}
+                        disabled={!deliveryStatus.isOpen}
+                        placeholder="Optional note / instructions (e.g. With curd & butter, approx ₹90)"
+                        className="w-full rounded-xl bg-white border border-nd-border px-3 py-2 text-xs sm:text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="submit"
+                          disabled={
+                            !deliveryStatus.isOpen ||
+                            anyShopName.trim().length < 2 ||
+                            anyItemName.trim().length < 2
+                          }
+                          className="inline-flex items-center gap-2 rounded-xl bg-nd-primary hover:bg-nd-primary-hover disabled:opacity-45 disabled:cursor-not-allowed text-nd-primary-fg font-bold px-4 py-2.5 text-xs sm:text-sm transition cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>
+                            {deliveryStatus.isOpen
+                              ? 'Add Custom Shop Order to Cart'
+                              : 'Deliveries Currently Paused'}
+                          </span>
+                        </button>
+
+                        {anyAddedFlash && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                            <Check className="w-4 h-4" />
+                            Added to cart!
+                          </span>
+                        )}
+                      </div>
+                    </form>
+
+                    {unlistedCustomItems.length > 0 && (
+                      <div className="pt-2 border-t border-nd-border/80 space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-nd-text-muted">
+                          Custom shop items in your cart:
+                        </p>
+                        <div className="space-y-1.5">
+                          {unlistedCustomItems.map((c) => (
+                            <div
+                              key={c.id}
+                              className="flex items-center justify-between gap-2 rounded-xl bg-white border border-nd-border px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-nd-text truncate">
+                                  {c.name}{' '}
+                                  <span className="text-nd-primary font-semibold">
+                                    · {c.customShopName}
+                                  </span>
+                                </p>
+                                <p className="text-[11px] text-nd-text-muted truncate">
+                                  {c.customShopLocation}
+                                  {c.note ? ` · ${c.note}` : ''}
+                                </p>
+                              </div>
+                              <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateCustomQty(c.id, c.quantity - 1)
+                                  }
+                                  className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="px-2 text-[11px] tabular-nums">
+                                  {c.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateCustomQty(c.id, c.quantity + 1)
+                                  }
+                                  className="p-1.5 hover:bg-black/10 rounded-r-lg cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
                 )}
               </>
             )}

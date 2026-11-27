@@ -116,6 +116,47 @@ export function CartPanel({
     for (const custom of customItems) {
       if (!custom || !custom.quantity || custom.quantity <= 0) continue;
       count += custom.quantity;
+
+      // Unlisted / custom shop order (e.g. "Punjab Daawat")
+      if (!custom.shopId) {
+        if (config.allowCustomShopOrders === false) {
+          unavailable.push({
+            kind: 'custom',
+            key: custom.id,
+            qty: custom.quantity,
+            name: `${custom.name} (${custom.customShopName || 'Custom Shop'})`,
+            reason: 'Custom shop orders are currently disabled',
+          });
+          continue;
+        }
+
+        const shopName = String(custom.customShopName || 'Custom Shop').trim();
+        const shopLocation =
+          String(custom.customShopLocation || '').trim() ||
+          'Gokalpur – Mastana Chowk';
+        const groupKey = `custom:${shopName.toLowerCase()}`;
+
+        cCount += custom.quantity;
+        if (!groups.has(groupKey)) {
+          groups.set(groupKey, {
+            shopId: groupKey,
+            shopName,
+            shopLocation,
+            isCustomShop: true,
+            items: [],
+          });
+        }
+        groups.get(groupKey).items.push({
+          isCustom: true,
+          cartKey: custom.id,
+          name: custom.name,
+          note: custom.note || '',
+          quantity: custom.quantity,
+          lineTotal: 0,
+        });
+        continue;
+      }
+
       const shop = shopMap.get(custom.shopId);
 
       if (!shop || !shop.isActive) {
@@ -124,7 +165,9 @@ export function CartPanel({
           key: custom.id,
           qty: custom.quantity,
           name: `${custom.name} (Custom)`,
-          reason: !shop ? 'Shop no longer exists' : `${shop.name} is currently off`,
+          reason: !shop
+            ? 'Shop no longer exists'
+            : `${shop.name} is currently off`,
         });
         continue;
       }
@@ -135,6 +178,7 @@ export function CartPanel({
           shopId: shop.id,
           shopName: shop.name,
           shopLocation: shop.location,
+          isCustomShop: false,
           items: [],
         });
       }
@@ -156,7 +200,7 @@ export function CartPanel({
       totalCount: count,
       hasItems: count > 0,
     };
-  }, [cart, customItems, shops, menuItems]);
+  }, [cart, customItems, shops, menuItems, config.allowCustomShopOrders]);
 
   const deliveryFeeLabel = config.deliveryFeeLabel || 'As low as ₹20';
 
@@ -307,7 +351,7 @@ export function CartPanel({
                   key={group.shopId}
                   className="rounded-xl bg-nd-muted/55 border border-nd-border p-3 space-y-2.5"
                 >
-                  <div className="flex items-center justify-between border-b border-nd-border pb-2">
+                  <div className="flex items-center justify-between border-b border-nd-border pb-2 gap-2">
                     <div>
                       <p className="text-xs font-extrabold text-nd-primary uppercase tracking-wide">
                         {group.shopName}
@@ -316,6 +360,11 @@ export function CartPanel({
                         {group.shopLocation}
                       </p>
                     </div>
+                    {group.isCustomShop && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-nd-accent/45 text-nd-text shrink-0">
+                        Custom Shop
+                      </span>
+                    )}
                   </div>
                   <div className="space-y-2">
                     {group.items.map((item) => (
@@ -523,6 +572,12 @@ export function CartPanel({
                   <MessageCircle className="w-4 h-4 shrink-0 text-nd-primary mt-0.5" />
                   <span>
                     <strong>Pay via WhatsApp:</strong> Order confirmation/rejection, exact item/delivery pricing, and UPI payment happen on WhatsApp before dispatch.
+                    {customCount > 0 && (
+                      <>
+                        {' '}
+                        If a custom item is unavailable after verification, 50% of the delivery fee is deducted and the rest is refunded.
+                      </>
+                    )}
                   </span>
                 </div>
               </div>
