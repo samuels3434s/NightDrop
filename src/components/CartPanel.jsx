@@ -27,6 +27,7 @@ export function CartPanel({
   onClearCart,
   onRemoveUnavailable,
   onSubmitOrder,
+  onOpenTerms,
   onCloseDrawer,
   isDrawer = false,
 }) {
@@ -577,6 +578,15 @@ export function CartPanel({
                         {' '}
                         If a custom item is unavailable after verification, 50% of the delivery fee is deducted and the rest is refunded.
                       </>
+                    )}{' '}
+                    {onOpenTerms && (
+                      <button
+                        type="button"
+                        onClick={onOpenTerms}
+                        className="underline font-bold text-nd-primary hover:text-nd-primary-hover cursor-pointer"
+                      >
+                        Read Terms &amp; Conditions
+                      </button>
                     )}
                   </span>
                 </div>

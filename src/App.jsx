@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileText,
   History,
   Lightbulb,
   MapPin,
@@ -62,6 +63,15 @@ function readShopIdFromUrl() {
   }
 }
 
+function readTermsFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('page') === 'terms';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [store, setStore] = useState({
     config: DEFAULT_CONFIG,
@@ -78,6 +88,7 @@ export default function App() {
 
   // Navigation: null = Home shops directory, string = Dedicated Shop Page
   const [activeShopId, setActiveShopId] = useState(() => readShopIdFromUrl());
+  const [showTerms, setShowTerms] = useState(() => readTermsFromUrl());
   const [homeSearch, setHomeSearch] = useState('');
   const [shopSearch, setShopSearch] = useState('');
   const [vegFilter, setVegFilter] = useState('all'); // 'all' | 'veg' | 'non-veg' | 'egg'
@@ -130,6 +141,7 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       setActiveShopId(readShopIdFromUrl());
+      setShowTerms(readTermsFromUrl());
       setShopSearch('');
       setVegFilter('all');
       setActiveSection('all');
@@ -139,6 +151,7 @@ export default function App() {
   }, []);
 
   const openShop = (shopId) => {
+    setShowTerms(false);
     setActiveShopId(shopId);
     setShopSearch('');
     setVegFilter('all');
@@ -147,18 +160,32 @@ export default function App() {
     setCustomQty(1);
     setCustomNote('');
     const url = new URL(window.location.href);
+    url.searchParams.delete('page');
     url.searchParams.set('shop', shopId);
     window.history.pushState({ shopId }, '', url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openTerms = () => {
+    setMobileCartOpen(false);
+    setActiveShopId(null);
+    setShowTerms(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('shop');
+    url.searchParams.set('page', 'terms');
+    window.history.pushState({ page: 'terms' }, '', url.toString());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const goHome = () => {
+    setShowTerms(false);
     setActiveShopId(null);
     setShopSearch('');
     setVegFilter('all');
     setActiveSection('all');
     const url = new URL(window.location.href);
     url.searchParams.delete('shop');
+    url.searchParams.delete('page');
     window.history.pushState({}, '', url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -621,7 +648,109 @@ export default function App() {
           </div>
         )}
 
-        {/* Responsive 2-column layout on landscape/desktop, single column on mobile */}
+        {/* Either Dedicated T&C Page OR 2-column Storefront + Cart */}
+        {showTerms ? (
+          <section className="max-w-3xl mx-auto space-y-5">
+            <button
+              type="button"
+              onClick={goHome}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-nd-muted hover:bg-nd-border/60 border border-nd-border px-3.5 py-2 text-xs font-bold text-nd-text transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-nd-primary" />
+              <span>Back to {store.config.brandName || 'NightDrop'}</span>
+            </button>
+
+            <div className="rounded-2xl bg-white border border-nd-border p-5 sm:p-8 space-y-6 shadow-sm">
+              <div className="flex items-start gap-3 border-b border-nd-border pb-4">
+                <div className="w-10 h-10 rounded-xl bg-nd-primary text-nd-primary-fg flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-nd-text">
+                    Terms &amp; Conditions
+                  </h2>
+                  <p className="text-xs text-nd-text-muted mt-0.5">
+                    {store.config.brandName || 'NightDrop'} · Gokalpur to Mastana Chowk Late-Night Delivery
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-5 text-sm text-nd-text leading-relaxed">
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    1. Service Area &amp; Operating Hours
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    {store.config.brandName || 'NightDrop'} delivers along the{' '}
+                    <strong className="text-nd-text">Gokalpur to Mastana Chowk</strong> stretch, primarily{' '}
+                    <strong className="text-nd-text">
+                      {store.config.operatingHoursLabel || 'After 8:30 PM'}
+                    </strong>
+                    . Service availability depends on live shop openings and the active delivery toggle.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    2. Independent Pickup &amp; Delivery Service
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    Unless explicitly stated, {store.config.brandName || 'NightDrop'} operates as an independent campus pickup-and-delivery runner—not the food vendor or restaurant owner. Food preparation, hygiene, packaging, and pricing are determined by the respective shop.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    3. Order Confirmation, Rejection &amp; Delivery Fee (WhatsApp)
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    Submitting your cart on the website creates an order request redirected to WhatsApp. An order is accepted only after confirmation on WhatsApp. Delivery fees ({deliveryFeeLabel}, decided per order based on distance, time, and conditions) and any custom item prices are confirmed directly on WhatsApp.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    4. Prepaid Payment Policy
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    All confirmed orders are prepaid via UPI / QR shared on WhatsApp before pickup or dispatch. Orders without completed payment will not be dispatched.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    5. Custom Orders, Verification &amp; Refund Policy
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    For custom orders (including unlisted shops), we first verify that the shop is genuine and the requested item exists. If an item is confirmed unavailable before payment, no charge is made. If an item turns out to be unavailable after verification/payment,{' '}
+                    <strong className="text-nd-text">
+                      50% of the delivery fee is deducted to cover runner effort and the remaining amount is refunded
+                    </strong>{' '}
+                    via UPI.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    6. Customer Responsibilities
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    Please provide an accurate contact/WhatsApp number, location, and room/landmark address, and stay reachable on call/WhatsApp at delivery time. Once food is purchased and dispatched, cancellations or address changes outside the service area may not be refundable.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-extrabold text-nd-primary">
+                    7. Support &amp; Updates
+                  </h3>
+                  <p className="text-xs sm:text-sm text-nd-text-muted">
+                    {store.config.brandName || 'NightDrop'} may update these terms, delivery hours, or fee ranges at any time. For order issues, reach out directly on WhatsApp; for general feedback or shop requests, use the Suggestions box on the home page.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_390px] xl:grid-cols-[1fr_420px] gap-6 items-start">
           {/* Left Column: Either Home Shops Directory OR Dedicated Shop Page */}
           <div className="space-y-5 min-w-0">
@@ -1515,11 +1644,14 @@ export default function App() {
               onClearCart={handleClearCart}
               onRemoveUnavailable={handleRemoveUnavailable}
               onSubmitOrder={handleSubmitOrder}
+              onOpenTerms={openTerms}
             />
           </aside>
         </div>
+        )}
 
         {/* Private Suggestions Box */}
+        {!showTerms && (
         <section className="mt-8 rounded-2xl bg-nd-muted/75 border border-nd-border p-4 sm:p-6">
           <div className="max-w-2xl space-y-3">
             <div className="flex items-start gap-3">
@@ -1592,6 +1724,28 @@ export default function App() {
             )}
           </div>
         </section>
+        )}
+
+        {/* Footer with Terms & Conditions Link */}
+        <footer className="mt-8 pt-5 border-t border-nd-border flex flex-wrap items-center justify-between gap-3 text-xs text-nd-text-muted">
+          <p>
+            <strong className="text-nd-text">
+              {store.config.brandName || 'NightDrop'}
+            </strong>{' '}
+            · Gokalpur to Mastana Chowk ·{' '}
+            {store.config.operatingHoursLabel || 'After 8:30 PM'}
+          </p>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={openTerms}
+              className="inline-flex items-center gap-1.5 font-bold text-nd-primary hover:underline cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Terms &amp; Conditions</span>
+            </button>
+          </div>
+        </footer>
       </main>
 
       {/* Mobile Sticky Bottom Cart Bar */}
@@ -1641,6 +1795,7 @@ export default function App() {
               onClearCart={handleClearCart}
               onRemoveUnavailable={handleRemoveUnavailable}
               onSubmitOrder={handleSubmitOrder}
+              onOpenTerms={openTerms}
               onCloseDrawer={() => setMobileCartOpen(false)}
               isDrawer
             />
