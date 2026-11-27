@@ -142,3 +142,38 @@ test('cart keys support variant indices and item count aggregation', () => {
   assert.deepEqual(parseCartKey('item2'), { itemId: 'item2', variantIndex: null });
   assert.equal(getItemCartCount({ [k0]: 2, [k1]: 1, item2: 5 }, 'item1'), 3);
 });
+
+test('formatWhatsAppOrderMessage formats custom order items cleanly', () => {
+  const msg = formatWhatsAppOrderMessage({
+    brandName: 'NightDrop',
+    orderCode: 'ND-9K2L',
+    customer: {
+      name: 'Riya',
+      phone: '9876543210',
+      location: 'Gokalpur',
+      address: 'PG 4, Room 12',
+      notes: '',
+    },
+    groupedShops: [
+      {
+        shopId: 's1',
+        shopName: 'Gokalpur Mart',
+        shopLocation: 'Gokalpur',
+        items: [
+          {
+            isCustom: true,
+            name: 'Sprite 750ml',
+            note: 'Chilled',
+            quantity: 2,
+          },
+        ],
+      },
+    ],
+    subtotal: 0,
+    hasCustomItems: true,
+    deliveryFeeLabel: 'As low as ₹20',
+  });
+
+  assert.match(msg, /\[CUSTOM\] Sprite 750ml x2 \(Chilled\) — Price on WhatsApp/);
+  assert.match(msg, /Custom Items \+ Delivery Fee/);
+});

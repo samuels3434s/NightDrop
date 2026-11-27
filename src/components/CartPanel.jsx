@@ -6,6 +6,7 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import { VegBadge } from './VegBadge';
 
 export function CartPanel({
   cart,
+  customItems = [],
   shops,
   menuItems,
   config,
@@ -21,6 +23,7 @@ export function CartPanel({
   customer,
   onCustomerChange,
   onUpdateQty,
+  onUpdateCustomQty,
   onClearCart,
   onRemoveUnavailable,
   onSubmitOrder,
@@ -33,6 +36,7 @@ export function CartPanel({
     groupedShops,
     unavailableEntries,
     subtotal,
+    customCount,
     totalCount,
     hasItems,
   } = useMemo(() => {
@@ -41,6 +45,7 @@ export function CartPanel({
     const groups = new Map();
     const unavailable = [];
     let sub = 0;
+    let cCount = 0;
     let count = 0;
 
     for (const [cartKey, qty] of Object.entries(cart)) {
@@ -57,9 +62,16 @@ export function CartPanel({
         (variantIndex !== null && !selectedVariant) ||
         (variantIndex === null && variants.length > 1);
 
-      if (!item || !shop || !shop.isActive || !item.isAvailable || variantInvalid) {
+      if (
+        !item ||
+        !shop ||
+        !shop.isActive ||
+        !item.isAvailable ||
+        variantInvalid
+      ) {
         unavailable.push({
-          cartKey,
+          kind: 'menu',
+          key: cartKey,
           qty,
           name: item?.name || 'Removed item',
           reason:
@@ -90,6 +102,7 @@ export function CartPanel({
         });
       }
       groups.get(shop.id).items.push({
+        isCustom: false,
         cartKey,
         itemId: item.id,
         name: displayName,
@@ -100,14 +113,50 @@ export function CartPanel({
       });
     }
 
+    for (const custom of customItems) {
+      if (!custom || !custom.quantity || custom.quantity <= 0) continue;
+      count += custom.quantity;
+      const shop = shopMap.get(custom.shopId);
+
+      if (!shop || !shop.isActive) {
+        unavailable.push({
+          kind: 'custom',
+          key: custom.id,
+          qty: custom.quantity,
+          name: `${custom.name} (Custom)`,
+          reason: !shop ? 'Shop no longer exists' : `${shop.name} is currently off`,
+        });
+        continue;
+      }
+
+      cCount += custom.quantity;
+      if (!groups.has(shop.id)) {
+        groups.set(shop.id, {
+          shopId: shop.id,
+          shopName: shop.name,
+          shopLocation: shop.location,
+          items: [],
+        });
+      }
+      groups.get(shop.id).items.push({
+        isCustom: true,
+        cartKey: custom.id,
+        name: custom.name,
+        note: custom.note || '',
+        quantity: custom.quantity,
+        lineTotal: 0,
+      });
+    }
+
     return {
       groupedShops: Array.from(groups.values()),
       unavailableEntries: unavailable,
       subtotal: sub,
+      customCount: cCount,
       totalCount: count,
       hasItems: count > 0,
     };
-  }, [cart, shops, menuItems]);
+  }, [cart, customItems, shops, menuItems]);
 
   const deliveryFeeLabel = config.deliveryFeeLabel || 'As low as ₹20';
 
@@ -155,6 +204,7 @@ export function CartPanel({
     onSubmitOrder({
       groupedShops,
       subtotal,
+      hasCustomItems: customCount > 0,
       deliveryFeeLabel,
       customer: {
         name: cleanName,
@@ -220,7 +270,7 @@ export function CartPanel({
             </div>
             <p className="text-sm font-bold text-nd-text">Your cart is empty</p>
             <p className="text-xs text-nd-text-muted max-w-[240px] mx-auto">
-              Pick items from any open shop across Gokalpur to Mastana Chowk, then confirm & pay on WhatsApp.
+              Open any shop across Gokalpur to Mastana Chowk, pick menu or custom items, then confirm & pay on WhatsApp.
             </p>
           </div>
         ) : (
@@ -233,7 +283,7 @@ export function CartPanel({
                     <p>Some items in your cart are currently unavailable:</p>
                     <ul className="mt-1 space-y-0.5 text-rose-700 list-disc list-inside font-normal">
                       {unavailableEntries.map((u) => (
-                        <li key={u.cartKey}>
+                        <li key={`${u.kind}:${u.key}`}>
                           {u.name} ({u.reason})
                         </li>
                       ))}
@@ -242,11 +292,7 @@ export function CartPanel({
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    onRemoveUnavailable(
-                      unavailableEntries.map((u) => u.cartKey)
-                    )
-                  }
+                  onClick={() => onRemoveUnavailable(unavailableEntries)}
                   className="text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 px-2.5 py-1 rounded-lg transition cursor-pointer"
                 >
                   Remove unavailable items
@@ -278,13 +324,22 @@ export function CartPanel({
                         className="flex items-center justify-between gap-2 text-sm"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <VegBadge type={item.vegType} />
+                          {item.isCustom ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-nd-accent text-nd-accent-fg shrink-0">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              Custom
+                            </span>
+                          ) : (
+                            <VegBadge type={item.vegType} />
+                          )}
                           <div className="min-w-0">
                             <p className="text-nd-text font-semibold truncate text-xs sm:text-sm">
                               {item.name}
                             </p>
-                            <p className="text-[11px] text-nd-text-muted">
-                              ₹{item.price} each
+                            <p className="text-[11px] text-nd-text-muted truncate">
+                              {item.isCustom
+                                ? item.note || 'Price confirmed on WhatsApp'
+                                : `₹${item.price} each`}
                             </p>
                           </div>
                         </div>
@@ -294,7 +349,12 @@ export function CartPanel({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateQty(item.cartKey, item.quantity - 1)
+                                item.isCustom
+                                  ? onUpdateCustomQty?.(
+                                      item.cartKey,
+                                      item.quantity - 1
+                                    )
+                                  : onUpdateQty(item.cartKey, item.quantity - 1)
                               }
                               className="p-1.5 text-nd-text-muted hover:text-nd-primary cursor-pointer"
                               aria-label={`Decrease ${item.name}`}
@@ -307,7 +367,12 @@ export function CartPanel({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateQty(item.cartKey, item.quantity + 1)
+                                item.isCustom
+                                  ? onUpdateCustomQty?.(
+                                      item.cartKey,
+                                      item.quantity + 1
+                                    )
+                                  : onUpdateQty(item.cartKey, item.quantity + 1)
                               }
                               className="p-1.5 text-nd-text-muted hover:text-nd-primary cursor-pointer"
                               aria-label={`Increase ${item.name}`}
@@ -315,8 +380,8 @@ export function CartPanel({
                               <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <span className="w-12 text-right text-xs font-bold text-nd-text tabular-nums">
-                            ₹{item.lineTotal}
+                          <span className="w-14 text-right text-xs font-bold text-nd-text tabular-nums">
+                            {item.isCustom ? 'TBD' : `₹${item.lineTotal}`}
                           </span>
                         </div>
                       </div>
@@ -422,12 +487,22 @@ export function CartPanel({
 
               {/* Bill Summary */}
               <div className="rounded-xl bg-nd-muted p-3 space-y-2 border border-nd-border">
-                <div className="flex justify-between text-xs text-nd-text-muted">
-                  <span>Items Subtotal</span>
-                  <span className="tabular-nums text-nd-text font-bold">
-                    ₹{subtotal}
-                  </span>
-                </div>
+                {subtotal > 0 && (
+                  <div className="flex justify-between text-xs text-nd-text-muted">
+                    <span>Menu Items Subtotal</span>
+                    <span className="tabular-nums text-nd-text font-bold">
+                      ₹{subtotal}
+                    </span>
+                  </div>
+                )}
+                {customCount > 0 && (
+                  <div className="flex justify-between text-xs text-nd-text-muted gap-2">
+                    <span>Custom Items ({customCount})</span>
+                    <span className="font-semibold text-nd-text">
+                      Price on WhatsApp
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center text-xs text-nd-text-muted gap-2">
                   <span>Delivery Fee</span>
                   <span className="text-right font-semibold text-nd-primary">
@@ -437,13 +512,17 @@ export function CartPanel({
                 <div className="flex justify-between text-sm font-extrabold text-nd-text pt-2 border-t border-nd-border">
                   <span>Order Total</span>
                   <span className="tabular-nums text-nd-primary">
-                    ₹{subtotal} + delivery
+                    {subtotal > 0
+                      ? customCount > 0
+                        ? `₹${subtotal} + custom + delivery`
+                        : `₹${subtotal} + delivery`
+                      : 'Confirmed on WhatsApp'}
                   </span>
                 </div>
                 <div className="mt-2 flex items-start gap-2 rounded-lg bg-nd-accent/25 border border-nd-accent/60 px-2.5 py-2 text-[11px] text-nd-text">
                   <MessageCircle className="w-4 h-4 shrink-0 text-nd-primary mt-0.5" />
                   <span>
-                    <strong>Pay via WhatsApp:</strong> Order confirmation/rejection, exact delivery fee, and UPI payment happen on WhatsApp before dispatch.
+                    <strong>Pay via WhatsApp:</strong> Order confirmation/rejection, exact item/delivery pricing, and UPI payment happen on WhatsApp before dispatch.
                   </span>
                 </div>
               </div>
@@ -474,7 +553,9 @@ export function CartPanel({
             <MessageCircle className="w-4 h-4" />
             <span>
               {deliveryStatus.isOpen
-                ? `Order & Pay via WhatsApp · ₹${subtotal} + delivery`
+                ? subtotal > 0
+                  ? `Order & Pay via WhatsApp · ₹${subtotal} + delivery`
+                  : 'Order & Pay via WhatsApp'
                 : 'Deliveries Currently Paused'}
             </span>
             <ExternalLink className="w-3.5 h-3.5 opacity-90" />

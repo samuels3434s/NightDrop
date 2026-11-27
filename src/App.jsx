@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
-  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   Search,
   Send,
   ShoppingBag,
+  Sparkles,
   Store,
   Trash2,
   X,
@@ -31,11 +33,12 @@ import {
   clearOrderHistory,
   loadCart,
   loadCustomerProfile,
+  loadCustomCart,
   loadOrderHistory,
   saveCart,
   saveCustomerProfile,
+  saveCustomCart,
 } from './lib/localUserStore';
-import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import {
   formatItemPrice,
   getItemCartCount,
@@ -43,11 +46,21 @@ import {
   makeCartKey,
   parseCartKey,
 } from './lib/priceUtils';
+import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import {
   buildWhatsAppUrl,
   formatWhatsAppOrderMessage,
   generateOrderCode,
 } from './lib/whatsapp';
+
+function readShopIdFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('shop') || null;
+  } catch {
+    return null;
+  }
+}
 
 export default function App() {
   const [store, setStore] = useState({
@@ -59,14 +72,22 @@ export default function App() {
   const [now, setNow] = useState(() => new Date());
 
   const [cart, setCart] = useState(() => loadCart());
+  const [customItems, setCustomItems] = useState(() => loadCustomCart());
   const [customer, setCustomer] = useState(() => loadCustomerProfile());
   const [orderHistory, setOrderHistory] = useState(() => loadOrderHistory());
 
-  const [searchQuery, setSearchQuery] = useState('');
+  // Navigation: null = Home shops directory, string = Dedicated Shop Page
+  const [activeShopId, setActiveShopId] = useState(() => readShopIdFromUrl());
+  const [homeSearch, setHomeSearch] = useState('');
+  const [shopSearch, setShopSearch] = useState('');
   const [vegFilter, setVegFilter] = useState('all'); // 'all' | 'veg' | 'non-veg' | 'egg'
-  const [selectedShopId, setSelectedShopId] = useState('all');
-  const [expandedShops, setExpandedShops] = useState({});
-  const [expandedSections, setExpandedSections] = useState({});
+  const [activeSection, setActiveSection] = useState('all');
+
+  // Custom order form state inside dedicated shop page
+  const [customName, setCustomName] = useState('');
+  const [customQty, setCustomQty] = useState(1);
+  const [customNote, setCustomNote] = useState('');
+  const [customAddedFlash, setCustomAddedFlash] = useState(false);
 
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -98,31 +119,100 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const handleUpdateQty = (itemId, nextQty) => {
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveShopId(readShopIdFromUrl());
+      setShopSearch('');
+      setVegFilter('all');
+      setActiveSection('all');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openShop = (shopId) => {
+    setActiveShopId(shopId);
+    setShopSearch('');
+    setVegFilter('all');
+    setActiveSection('all');
+    setCustomName('');
+    setCustomQty(1);
+    setCustomNote('');
+    const url = new URL(window.location.href);
+    url.searchParams.set('shop', shopId);
+    window.history.pushState({ shopId }, '', url.toString());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goHome = () => {
+    setActiveShopId(null);
+    setShopSearch('');
+    setVegFilter('all');
+    setActiveSection('all');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('shop');
+    window.history.pushState({}, '', url.toString());
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleUpdateQty = (itemKey, nextQty) => {
     setCart((prev) => {
       const next = { ...prev };
       if (nextQty <= 0) {
-        delete next[itemId];
+        delete next[itemKey];
       } else {
-        next[itemId] = Math.min(50, nextQty);
+        next[itemKey] = Math.min(50, nextQty);
       }
       saveCart(next);
       return next;
     });
   };
 
-  const handleClearCart = () => {
-    setCart({});
-    saveCart({});
-  };
-
-  const handleRemoveUnavailable = (ids) => {
-    setCart((prev) => {
-      const next = { ...prev };
-      for (const id of ids) delete next[id];
-      saveCart(next);
+  const handleUpdateCustomQty = (customId, nextQty) => {
+    setCustomItems((prev) => {
+      const next =
+        nextQty <= 0
+          ? prev.filter((c) => c.id !== customId)
+          : prev.map((c) =>
+              c.id === customId
+                ? { ...c, quantity: Math.min(50, nextQty) }
+                : c
+            );
+      saveCustomCart(next);
       return next;
     });
+  };
+
+  const handleClearCart = () => {
+    setCart({});
+    setCustomItems([]);
+    saveCart({});
+    saveCustomCart([]);
+  };
+
+  const handleRemoveUnavailable = (entries) => {
+    const menuKeys = entries
+      .filter((e) => e.kind === 'menu')
+      .map((e) => e.key);
+    const customIds = new Set(
+      entries.filter((e) => e.kind === 'custom').map((e) => e.key)
+    );
+
+    if (menuKeys.length > 0) {
+      setCart((prev) => {
+        const next = { ...prev };
+        for (const k of menuKeys) delete next[k];
+        saveCart(next);
+        return next;
+      });
+    }
+    if (customIds.size > 0) {
+      setCustomItems((prev) => {
+        const next = prev.filter((c) => !customIds.has(c.id));
+        saveCustomCart(next);
+        return next;
+      });
+    }
   };
 
   const handleCustomerChange = (nextProfile) => {
@@ -138,47 +228,109 @@ export default function App() {
   const deliveryFeeLabel =
     store.config.deliveryFeeLabel || 'As low as ₹20';
 
-  const shopsWithFilteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const activeShop = useMemo(
+    () => store.shops.find((s) => s.id === activeShopId) || null,
+    [store.shops, activeShopId]
+  );
+
+  // Home page shop cards with item counts, section previews & search matching
+  const homeShopCards = useMemo(() => {
+    const q = homeSearch.trim().toLowerCase();
 
     return store.shops
-      .filter((shop) =>
-        selectedShopId === 'all' ? true : shop.id === selectedShopId
-      )
       .map((shop) => {
+        const allShopItems = store.menuItems.filter(
+          (m) => m.shopId === shop.id
+        );
+        const sections = Array.from(
+          new Set(allShopItems.map((m) => m.category || 'Menu'))
+        );
         const shopMatches =
           !q ||
           shop.name.toLowerCase().includes(q) ||
           shop.location.toLowerCase().includes(q) ||
-          shop.category.toLowerCase().includes(q);
+          shop.category.toLowerCase().includes(q) ||
+          shop.description.toLowerCase().includes(q);
 
-        const items = store.menuItems.filter((item) => {
-          if (item.shopId !== shop.id) return false;
-          if (vegFilter !== 'all' && item.vegType !== vegFilter) return false;
-          if (!q) return true;
-          return (
-            shopMatches ||
-            item.name.toLowerCase().includes(q) ||
-            item.category.toLowerCase().includes(q) ||
-            item.description.toLowerCase().includes(q)
-          );
-        });
+        const matchingItems = q
+          ? allShopItems.filter(
+              (m) =>
+                m.name.toLowerCase().includes(q) ||
+                m.category.toLowerCase().includes(q) ||
+                m.description.toLowerCase().includes(q)
+            )
+          : allShopItems;
 
-        return { ...shop, items, shopMatches };
-      })
-      .filter((shop) => {
-        if (!q && vegFilter === 'all') return true;
-        return (
-          shop.items.length > 0 || (shop.shopMatches && vegFilter === 'all')
+        const menuCartCount = allShopItems.reduce(
+          (sum, item) => sum + getItemCartCount(cart, item.id),
+          0
         );
-      });
-  }, [store.shops, store.menuItems, searchQuery, vegFilter, selectedShopId]);
+        const customCartCount = customItems
+          .filter((c) => c.shopId === shop.id)
+          .reduce((sum, c) => sum + (c.quantity || 0), 0);
+
+        return {
+          ...shop,
+          totalItems: allShopItems.length,
+          sections,
+          matchingItemCount: q && !shopMatches ? matchingItems.length : 0,
+          matches: !q || shopMatches || matchingItems.length > 0,
+          cartCount: menuCartCount + customCartCount,
+        };
+      })
+      .filter((s) => s.matches);
+  }, [store.shops, store.menuItems, homeSearch, cart, customItems]);
+
+  // Dedicated Shop Page items & sections
+  const activeShopSections = useMemo(() => {
+    if (!activeShop) return { allSectionNames: [], groupedSections: [] };
+
+    const allShopItems = store.menuItems.filter(
+      (m) => m.shopId === activeShop.id
+    );
+    const allSectionNames = Array.from(
+      new Set(allShopItems.map((m) => m.category || 'Menu'))
+    );
+
+    const q = shopSearch.trim().toLowerCase();
+    const filtered = allShopItems.filter((item) => {
+      if (vegFilter !== 'all' && item.vegType !== vegFilter) return false;
+      if (activeSection !== 'all' && (item.category || 'Menu') !== activeSection) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        (item.category || '').toLowerCase().includes(q) ||
+        (item.description || '').toLowerCase().includes(q)
+      );
+    });
+
+    const groupedMap = new Map();
+    for (const item of filtered) {
+      const cat = item.category || 'Menu';
+      if (!groupedMap.has(cat)) groupedMap.set(cat, []);
+      groupedMap.get(cat).push(item);
+    }
+
+    return {
+      allSectionNames,
+      groupedSections: Array.from(groupedMap.entries()),
+    };
+  }, [activeShop, store.menuItems, shopSearch, vegFilter, activeSection]);
+
+  const activeShopCustomItems = useMemo(() => {
+    if (!activeShop) return [];
+    return customItems.filter((c) => c.shopId === activeShop.id);
+  }, [activeShop, customItems]);
 
   const cartSummary = useMemo(() => {
     const itemMap = new Map(store.menuItems.map((m) => [m.id, m]));
     const shopMap = new Map(store.shops.map((s) => [s.id, s]));
     let totalItems = 0;
     let subtotal = 0;
+    let customCount = 0;
+
     for (const [cartKey, qty] of Object.entries(cart)) {
       if (!qty || qty <= 0) continue;
       totalItems += qty;
@@ -194,12 +346,50 @@ export default function App() {
         subtotal += (variant ? variant.price : item.price) * qty;
       }
     }
-    return { totalItems, subtotal };
-  }, [cart, store.menuItems, store.shops]);
+
+    for (const custom of customItems) {
+      if (!custom || !custom.quantity || custom.quantity <= 0) continue;
+      totalItems += custom.quantity;
+      const shop = shopMap.get(custom.shopId);
+      if (shop && shop.isActive) {
+        customCount += custom.quantity;
+      }
+    }
+
+    return { totalItems, subtotal, customCount };
+  }, [cart, customItems, store.menuItems, store.shops]);
+
+  const handleAddCustomItem = (e) => {
+    e.preventDefault();
+    if (!activeShop || !deliveryStatus.isOpen || !activeShop.isActive) return;
+    const cleanName = customName.trim();
+    if (cleanName.length < 2) return;
+
+    const newEntry = {
+      id: `cust_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      shopId: activeShop.id,
+      name: cleanName,
+      quantity: Math.max(1, Math.min(50, Math.round(Number(customQty) || 1))),
+      note: customNote.trim(),
+    };
+
+    setCustomItems((prev) => {
+      const next = [...prev, newEntry];
+      saveCustomCart(next);
+      return next;
+    });
+
+    setCustomName('');
+    setCustomQty(1);
+    setCustomNote('');
+    setCustomAddedFlash(true);
+    setTimeout(() => setCustomAddedFlash(false), 2000);
+  };
 
   const handleSubmitOrder = ({
     groupedShops,
     subtotal,
+    hasCustomItems,
     deliveryFeeLabel: feeLabel,
     customer: cleanCustomer,
   }) => {
@@ -210,6 +400,7 @@ export default function App() {
       customer: cleanCustomer,
       groupedShops,
       subtotal,
+      hasCustomItems,
       deliveryFeeLabel: feeLabel,
     });
     const whatsappUrl = buildWhatsAppUrl(store.config.whatsappNumber, message);
@@ -220,6 +411,7 @@ export default function App() {
       customer: cleanCustomer,
       groupedShops,
       subtotal,
+      hasCustomItems,
       deliveryFeeLabel: feeLabel,
       whatsappMessage: message,
       whatsappUrl,
@@ -230,7 +422,9 @@ export default function App() {
     setSubmittedOrder(record);
     setMobileCartOpen(false);
     setCart({});
+    setCustomItems([]);
     saveCart({});
+    saveCustomCart([]);
 
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
   };
@@ -275,7 +469,11 @@ export default function App() {
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-nd-border bg-nd-surface/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={goHome}
+            className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+          >
             <div className="w-10 h-10 rounded-xl bg-nd-primary text-nd-primary-fg flex items-center justify-center shrink-0 shadow-md shadow-nd-primary/20">
               <Moon className="w-5 h-5" />
             </div>
@@ -310,7 +508,7 @@ export default function App() {
                 </span>
               </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden md:flex items-center gap-1.5 text-xs bg-nd-accent/30 border border-nd-accent text-nd-text font-semibold rounded-xl px-3 py-1.5">
@@ -364,553 +562,680 @@ export default function App() {
 
         {/* Responsive 2-column layout on landscape/desktop, single column on mobile */}
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_390px] xl:grid-cols-[1fr_420px] gap-6 items-start">
-          {/* Left: Browse Shops & Menus */}
+          {/* Left Column: Either Home Shops Directory OR Dedicated Shop Page */}
           <div className="space-y-5 min-w-0">
-            {/* Search & Filters */}
-            <div className="rounded-2xl bg-nd-muted border border-nd-border p-3.5 space-y-3">
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-nd-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search shops, Maggi, momos, rolls, Gokalpur..."
-                    className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
-                  />
-                </div>
-
-                {/* Veg/Non-veg filter */}
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {[
-                    { id: 'all', label: 'All' },
-                    { id: 'veg', label: 'Veg', type: 'veg' },
-                    { id: 'egg', label: 'Egg', type: 'egg' },
-                    { id: 'non-veg', label: 'Non-Veg', type: 'non-veg' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setVegFilter(opt.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border whitespace-nowrap transition cursor-pointer ${
-                        vegFilter === opt.id
-                          ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
-                          : 'bg-nd-surface text-nd-text border-nd-border hover:border-nd-primary/50'
-                      }`}
-                    >
-                      {opt.type && <VegBadge type={opt.type} />}
-                      <span>{opt.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Quick Shop Selector */}
-              {store.shops.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedShopId('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer border ${
-                      selectedShopId === 'all'
-                        ? 'bg-nd-accent text-nd-accent-fg border-nd-accent'
-                        : 'bg-nd-surface text-nd-text-muted border-nd-border hover:text-nd-text'
-                    }`}
-                  >
-                    All Shops ({store.shops.length})
-                  </button>
-                  {store.shops.map((shop) => (
-                    <button
-                      key={shop.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedShopId(shop.id);
-                        setExpandedShops((prev) => ({
-                          ...prev,
-                          [shop.id]: true,
-                        }));
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
-                        selectedShopId === shop.id
-                          ? 'bg-nd-accent text-nd-accent-fg border-nd-accent'
-                          : 'bg-nd-surface text-nd-text-muted border-nd-border hover:text-nd-text'
-                      }`}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          deliveryStatus.isOpen && shop.isActive
-                            ? 'bg-emerald-600'
-                            : 'bg-rose-600'
-                        }`}
-                      />
-                      <span>{shop.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Shop List */}
             {loading ? (
               <div className="rounded-2xl bg-nd-muted/50 border border-nd-border p-12 text-center text-sm text-nd-text-muted">
                 Loading shops and menus...
               </div>
-            ) : store.shops.length === 0 ? (
-              <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-12 text-center space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-nd-accent/35 border border-nd-accent flex items-center justify-center text-nd-primary">
-                  <Store className="w-6 h-6" />
-                </div>
-                <h2 className="text-base font-bold text-nd-text">
-                  No shops listed yet
-                </h2>
-                <p className="text-xs text-nd-text-muted max-w-sm mx-auto">
-                  Shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.
-                </p>
-              </div>
-            ) : shopsWithFilteredItems.length === 0 ? (
-              <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-10 text-center space-y-2">
-                <p className="text-sm font-bold text-nd-text">
-                  No matching items found
-                </p>
-                <p className="text-xs text-nd-text-muted">
-                  Try clearing your search or switching the dietary filter.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {shopsWithFilteredItems.map((shop) => {
-                  const itemsByCategory = new Map();
-                  for (const item of shop.items) {
-                    const cat = item.category || 'Menu';
-                    if (!itemsByCategory.has(cat)) itemsByCategory.set(cat, []);
-                    itemsByCategory.get(cat).push(item);
-                  }
-                  const sections = Array.from(itemsByCategory.entries());
-                  const isSearchingOrFiltering =
-                    Boolean(searchQuery.trim()) || vegFilter !== 'all';
-                  const isShopOpen =
-                    isSearchingOrFiltering || Boolean(expandedShops[shop.id]);
+            ) : activeShop ? (
+              /* ==================== DEDICATED SHOP PAGE ==================== */
+              (() => {
+                const shopEffectivelyOpen =
+                  deliveryStatus.isOpen && activeShop.isActive;
 
-                  const shopCartCount = shop.items.reduce(
-                    (sum, item) => sum + getItemCartCount(cart, item.id),
-                    0
-                  );
-
-                  const toggleShop = () => {
-                    setExpandedShops((prev) => ({
-                      ...prev,
-                      [shop.id]: !prev[shop.id],
-                    }));
-                  };
-
-                  const toggleSection = (category) => {
-                    const key = `${shop.id}::${category}`;
-                    setExpandedSections((prev) => ({
-                      ...prev,
-                      [key]: !prev[key],
-                    }));
-                  };
-
-                  const allSectionsExpanded =
-                    sections.length > 0 &&
-                    sections.every(
-                      ([cat]) => expandedSections[`${shop.id}::${cat}`]
-                    );
-
-                  const toggleAllSections = () => {
-                    setExpandedSections((prev) => {
-                      const next = { ...prev };
-                      for (const [cat] of sections) {
-                        next[`${shop.id}::${cat}`] = !allSectionsExpanded;
-                      }
-                      return next;
-                    });
-                  };
-
-                  const shopEffectivelyOpen =
-                    deliveryStatus.isOpen && shop.isActive;
-
-                  return (
-                    <section
-                      key={shop.id}
-                      className={`rounded-2xl border transition overflow-hidden shadow-sm ${
-                        shopEffectivelyOpen
-                          ? 'bg-nd-surface border-nd-border'
-                          : 'bg-nd-muted/40 border-nd-border/70 opacity-85'
-                      }`}
-                    >
-                      {/* Clickable Shop Header Dropdown */}
+                return (
+                  <div className="space-y-5">
+                    {/* Top Back Navigation */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={toggleShop}
-                        aria-expanded={isShopOpen}
-                        className={`w-full text-left p-4 sm:p-5 bg-nd-muted/70 hover:bg-nd-muted transition flex items-center justify-between gap-3 cursor-pointer ${
-                          isShopOpen ? 'border-b border-nd-border' : ''
-                        }`}
+                        onClick={goHome}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-nd-muted hover:bg-nd-border/60 border border-nd-border px-3.5 py-2 text-xs font-bold text-nd-text transition cursor-pointer"
                       >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-base sm:text-lg font-extrabold text-nd-text">
-                              {shop.name}
-                            </h2>
-                            <span
-                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                                shopEffectivelyOpen
-                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                  : 'bg-rose-100 text-rose-800 border-rose-300'
-                              }`}
-                            >
-                              {!deliveryStatus.isOpen
-                                ? 'Deliveries Paused'
-                                : shop.isActive
-                                ? 'Accepting Orders'
-                                : 'Deliveries Off'}
-                            </span>
-                            {shopCartCount > 0 && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-primary text-nd-primary-fg">
-                                {shopCartCount} in cart
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-nd-text-muted">
-                            <span className="inline-flex items-center gap-1 font-medium">
-                              <MapPin className="w-3.5 h-3.5 text-nd-primary" />
-                              {shop.location}
-                            </span>
-                            <span>·</span>
-                            <span>{shop.category}</span>
-                            <span>·</span>
-                            <span className="font-semibold text-nd-text">
-                              {sections.length}{' '}
-                              {sections.length === 1 ? 'section' : 'sections'} ·{' '}
-                              {shop.items.length}{' '}
-                              {shop.items.length === 1 ? 'item' : 'items'}
-                            </span>
-                          </div>
-                          {shop.description && (
-                            <p className="text-xs text-nd-text-muted pt-0.5">
-                              {shop.description}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="hidden sm:inline-block text-xs font-bold text-nd-primary">
-                            {isShopOpen ? 'Hide Menu' : 'View Menu'}
-                          </span>
-                          <span
-                            className={`w-8 h-8 rounded-xl border border-nd-border bg-nd-surface flex items-center justify-center text-nd-text transition-transform duration-200 ${
-                              isShopOpen ? 'rotate-180' : ''
-                            }`}
-                          >
-                            <ChevronDown className="w-4 h-4" />
-                          </span>
-                        </div>
+                        <ArrowLeft className="w-4 h-4 text-nd-primary" />
+                        <span>All Shops</span>
                       </button>
 
-                      {/* Collapsible Shop Sections & Menu */}
-                      {isShopOpen && (
-                        <div className="p-4 sm:p-5 space-y-3">
-                          {shop.items.length === 0 ? (
-                            <p className="text-xs text-nd-text-muted italic">
-                              No menu items match the current filter in this shop.
-                            </p>
-                          ) : (
-                            <>
-                              {sections.length > 1 && !isSearchingOrFiltering && (
-                                <div className="flex items-center justify-between pb-1">
-                                  <span className="text-xs font-medium text-nd-text-muted">
-                                    Tap a section to open its items
+                      <a
+                        href="#shop-custom-order"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-nd-accent/35 hover:bg-nd-accent/55 border border-nd-accent px-3 py-2 text-xs font-bold text-nd-text transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-nd-primary" />
+                        <span>Custom Order</span>
+                      </a>
+                    </div>
+
+                    {/* Dedicated Shop Hero Header */}
+                    <section className="rounded-2xl bg-nd-muted/75 border border-nd-border p-4 sm:p-6 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-xl sm:text-2xl font-extrabold text-nd-text">
+                          {activeShop.name}
+                        </h2>
+                        <span
+                          className={`text-xs font-bold px-3 py-1 rounded-full border ${
+                            shopEffectivelyOpen
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : 'bg-rose-100 text-rose-800 border-rose-300'
+                          }`}
+                        >
+                          {!deliveryStatus.isOpen
+                            ? 'Deliveries Paused'
+                            : activeShop.isActive
+                            ? 'Accepting Orders'
+                            : 'Deliveries Off'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-nd-text-muted">
+                        <span className="inline-flex items-center gap-1 font-semibold text-nd-text">
+                          <MapPin className="w-3.5 h-3.5 text-nd-primary" />
+                          {activeShop.location}
+                        </span>
+                        <span>·</span>
+                        <span>{activeShop.category}</span>
+                        <span>·</span>
+                        <span>
+                          {activeShopSections.allSectionNames.length}{' '}
+                          {activeShopSections.allSectionNames.length === 1
+                            ? 'section'
+                            : 'sections'}
+                        </span>
+                      </div>
+
+                      {activeShop.description && (
+                        <p className="text-xs sm:text-sm text-nd-text-muted pt-1">
+                          {activeShop.description}
+                        </p>
+                      )}
+                    </section>
+
+                    {/* Shop Search, Veg Filter & Section Tabs */}
+                    <div className="rounded-2xl bg-nd-muted border border-nd-border p-3.5 space-y-3">
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <div className="relative flex-1">
+                          <Search className="w-4 h-4 text-nd-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={shopSearch}
+                            onChange={(e) => setShopSearch(e.target.value)}
+                            placeholder={`Search inside ${activeShop.name}...`}
+                            className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                          {[
+                            { id: 'all', label: 'All' },
+                            { id: 'veg', label: 'Veg', type: 'veg' },
+                            { id: 'egg', label: 'Egg', type: 'egg' },
+                            { id: 'non-veg', label: 'Non-Veg', type: 'non-veg' },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setVegFilter(opt.id)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border whitespace-nowrap transition cursor-pointer ${
+                                vegFilter === opt.id
+                                  ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                                  : 'bg-nd-surface text-nd-text border-nd-border hover:border-nd-primary/50'
+                              }`}
+                            >
+                              {opt.type && <VegBadge type={opt.type} />}
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {activeShopSections.allSectionNames.length > 1 && (
+                        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSection('all')}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer border ${
+                              activeSection === 'all'
+                                ? 'bg-nd-accent text-nd-accent-fg border-nd-accent'
+                                : 'bg-nd-surface text-nd-text-muted border-nd-border hover:text-nd-text'
+                            }`}
+                          >
+                            All Sections
+                          </button>
+                          {activeShopSections.allSectionNames.map((sec) => (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() => setActiveSection(sec)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer border ${
+                                activeSection === sec
+                                  ? 'bg-nd-accent text-nd-accent-fg border-nd-accent'
+                                  : 'bg-nd-surface text-nd-text-muted border-nd-border hover:text-nd-text'
+                              }`}
+                            >
+                              {sec}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Open Menu Sections (No Dropdowns!) */}
+                    {activeShopSections.groupedSections.length === 0 ? (
+                      <div className="rounded-2xl bg-nd-muted/50 border border-nd-border p-8 text-center space-y-2">
+                        <p className="text-sm font-bold text-nd-text">
+                          No matching menu items
+                        </p>
+                        <p className="text-xs text-nd-text-muted">
+                          Try clearing your filters, or place a custom order from {activeShop.name} below!
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-6">
+                        {activeShopSections.groupedSections.map(
+                          ([sectionName, catItems]) => (
+                            <section key={sectionName} className="space-y-3">
+                              <div className="flex items-center justify-between border-b border-nd-border pb-2">
+                                <h3 className="text-sm sm:text-base font-extrabold uppercase tracking-wider text-nd-primary">
+                                  {sectionName}
+                                </h3>
+                                <span className="text-xs font-bold text-nd-text-muted">
+                                  {catItems.length}{' '}
+                                  {catItems.length === 1 ? 'item' : 'items'}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {catItems.map((item) => {
+                                  const variants = getItemVariants(item);
+                                  const hasVariants = variants.length > 1;
+                                  const singleKey = makeCartKey(item.id);
+                                  const qty = cart[singleKey] || 0;
+                                  const canOrder =
+                                    shopEffectivelyOpen && item.isAvailable;
+
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      className={`rounded-xl border p-3.5 flex flex-col gap-3 transition ${
+                                        shopEffectivelyOpen && item.isAvailable
+                                          ? 'bg-white border-nd-border hover:border-nd-primary/50 shadow-xs'
+                                          : 'bg-nd-muted/50 border-nd-border/60 opacity-65'
+                                      }`}
+                                    >
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div className="space-y-1 min-w-0">
+                                          <div className="flex items-center gap-2">
+                                            <VegBadge type={item.vegType} />
+                                            <h4 className="font-bold text-sm text-nd-text leading-snug">
+                                              {item.name}
+                                            </h4>
+                                          </div>
+                                          <p className="text-sm font-extrabold text-nd-primary tabular-nums">
+                                            {formatItemPrice(item)}
+                                          </p>
+                                          {item.description && (
+                                            <p className="text-xs text-nd-text-muted line-clamp-2">
+                                              {item.description}
+                                            </p>
+                                          )}
+                                        </div>
+
+                                        {!hasVariants && (
+                                          <div className="shrink-0 pt-0.5">
+                                            {!deliveryStatus.isOpen ? (
+                                              <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
+                                                Paused
+                                              </span>
+                                            ) : !activeShop.isActive ? (
+                                              <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
+                                                Shop Off
+                                              </span>
+                                            ) : !item.isAvailable ? (
+                                              <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
+                                                Out of Stock
+                                              </span>
+                                            ) : qty > 0 ? (
+                                              <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleUpdateQty(
+                                                      singleKey,
+                                                      qty - 1
+                                                    )
+                                                  }
+                                                  className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
+                                                  aria-label={`Remove one ${item.name}`}
+                                                >
+                                                  <Minus className="w-3.5 h-3.5" />
+                                                </button>
+                                                <span className="px-2 text-xs tabular-nums">
+                                                  {qty}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleUpdateQty(
+                                                      singleKey,
+                                                      qty + 1
+                                                    )
+                                                  }
+                                                  className="p-2 hover:bg-black/10 rounded-r-xl cursor-pointer"
+                                                  aria-label={`Add one ${item.name}`}
+                                                >
+                                                  <Plus className="w-3.5 h-3.5" />
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleUpdateQty(singleKey, 1)
+                                                }
+                                                className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg transition cursor-pointer"
+                                              >
+                                                + Add
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {hasVariants &&
+                                          (!shopEffectivelyOpen ||
+                                            !item.isAvailable) && (
+                                            <div className="shrink-0 pt-0.5">
+                                              <span
+                                                className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
+                                                  !shopEffectivelyOpen
+                                                    ? 'text-rose-800 bg-rose-100 border-rose-300'
+                                                    : 'text-nd-text-muted bg-nd-muted border-nd-border'
+                                                }`}
+                                              >
+                                                {!deliveryStatus.isOpen
+                                                  ? 'Paused'
+                                                  : !activeShop.isActive
+                                                  ? 'Shop Off'
+                                                  : 'Out of Stock'}
+                                              </span>
+                                            </div>
+                                          )}
+                                      </div>
+
+                                      {hasVariants && (
+                                        <div className="space-y-1.5 pt-2 border-t border-nd-border/60">
+                                          {variants.map((variant, idx) => {
+                                            const vKey = makeCartKey(
+                                              item.id,
+                                              idx
+                                            );
+                                            const vQty = cart[vKey] || 0;
+                                            return (
+                                              <div
+                                                key={vKey}
+                                                className="flex items-center justify-between gap-2 rounded-lg bg-nd-muted/45 px-2.5 py-1.5"
+                                              >
+                                                <div className="flex items-center gap-2 text-xs">
+                                                  <span className="font-bold text-nd-text">
+                                                    {variant.label}
+                                                  </span>
+                                                  <span className="font-extrabold text-nd-primary tabular-nums">
+                                                    ₹{variant.price}
+                                                  </span>
+                                                </div>
+
+                                                {vQty > 0 ? (
+                                                  <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleUpdateQty(
+                                                          vKey,
+                                                          vQty - 1
+                                                        )
+                                                      }
+                                                      className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
+                                                      aria-label={`Remove one ${item.name} ${variant.label}`}
+                                                    >
+                                                      <Minus className="w-3 h-3" />
+                                                    </button>
+                                                    <span className="px-2 text-[11px] tabular-nums">
+                                                      {vQty}
+                                                    </span>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handleUpdateQty(
+                                                          vKey,
+                                                          vQty + 1
+                                                        )
+                                                      }
+                                                      disabled={!canOrder}
+                                                      className="p-1.5 hover:bg-black/10 rounded-r-lg disabled:opacity-50 cursor-pointer"
+                                                      aria-label={`Add one ${item.name} ${variant.label}`}
+                                                    >
+                                                      <Plus className="w-3 h-3" />
+                                                    </button>
+                                                  </div>
+                                                ) : canOrder ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleUpdateQty(vKey, 1)
+                                                    }
+                                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg transition cursor-pointer"
+                                                  >
+                                                    + Add
+                                                  </button>
+                                                ) : (
+                                                  <span className="text-[11px] font-semibold text-nd-text-muted">
+                                                    Unavailable
+                                                  </span>
+                                                )}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </section>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    {/* Custom Order Area inside the Dedicated Shop Page */}
+                    <section
+                      id="shop-custom-order"
+                      className="rounded-2xl bg-nd-muted/75 border-2 border-dashed border-nd-accent p-4 sm:p-5 space-y-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-nd-accent text-nd-accent-fg flex items-center justify-center shrink-0">
+                          <Sparkles className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm sm:text-base font-extrabold text-nd-text">
+                            Custom Order from {activeShop.name}
+                          </h3>
+                          <p className="text-xs text-nd-text-muted mt-0.5">
+                            Need something from this shop that isn&apos;t listed above? Type it below and add it straight to your cart — price will be confirmed on WhatsApp.
+                          </p>
+                        </div>
+                      </div>
+
+                      <form
+                        onSubmit={handleAddCustomItem}
+                        className="space-y-2.5"
+                      >
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <input
+                            type="text"
+                            value={customName}
+                            onChange={(e) => setCustomName(e.target.value)}
+                            disabled={!shopEffectivelyOpen}
+                            placeholder={`e.g. Cold Drink 750ml, Extra cheese, etc.`}
+                            className="flex-1 rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                            required
+                          />
+                          <div className="flex items-center justify-between sm:justify-start gap-2 rounded-xl bg-white border border-nd-border px-2 py-1">
+                            <span className="text-xs font-semibold text-nd-text-muted pl-1">
+                              Qty:
+                            </span>
+                            <div className="flex items-center">
+                              <button
+                                type="button"
+                                disabled={!shopEffectivelyOpen}
+                                onClick={() =>
+                                  setCustomQty((q) => Math.max(1, q - 1))
+                                }
+                                className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="px-2 text-xs font-bold tabular-nums">
+                                {customQty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!shopEffectivelyOpen}
+                                onClick={() =>
+                                  setCustomQty((q) => Math.min(50, q + 1))
+                                }
+                                className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={customNote}
+                          onChange={(e) => setCustomNote(e.target.value)}
+                          disabled={!shopEffectivelyOpen}
+                          placeholder="Optional note / brand / approx price (e.g. Sprite chilled, ~₹40)"
+                          className="w-full rounded-xl bg-white border border-nd-border px-3 py-2 text-xs sm:text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="submit"
+                            disabled={
+                              !shopEffectivelyOpen || customName.trim().length < 2
+                            }
+                            className="inline-flex items-center gap-2 rounded-xl bg-nd-primary hover:bg-nd-primary-hover disabled:opacity-45 disabled:cursor-not-allowed text-nd-primary-fg font-bold px-4 py-2 text-xs sm:text-sm transition cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>
+                              {shopEffectivelyOpen
+                                ? 'Add Custom Item to Cart'
+                                : !deliveryStatus.isOpen
+                                ? 'Deliveries Paused'
+                                : 'Shop Currently Off'}
+                            </span>
+                          </button>
+
+                          {customAddedFlash && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                              <Check className="w-4 h-4" />
+                              Added to cart!
+                            </span>
+                          )}
+                        </div>
+                      </form>
+
+                      {activeShopCustomItems.length > 0 && (
+                        <div className="pt-2 border-t border-nd-border/80 space-y-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-nd-text-muted">
+                            Custom items in your cart from {activeShop.name}:
+                          </p>
+                          <div className="space-y-1.5">
+                            {activeShopCustomItems.map((c) => (
+                              <div
+                                key={c.id}
+                                className="flex items-center justify-between gap-2 rounded-xl bg-white border border-nd-border px-3 py-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-nd-text truncate">
+                                    {c.name}
+                                  </p>
+                                  {c.note && (
+                                    <p className="text-[11px] text-nd-text-muted truncate">
+                                      {c.note}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateCustomQty(
+                                        c.id,
+                                        c.quantity - 1
+                                      )
+                                    }
+                                    className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="px-2 text-[11px] tabular-nums">
+                                    {c.quantity}
                                   </span>
                                   <button
                                     type="button"
-                                    onClick={toggleAllSections}
-                                    className="text-xs font-bold text-nd-primary hover:underline cursor-pointer"
+                                    onClick={() =>
+                                      handleUpdateCustomQty(
+                                        c.id,
+                                        c.quantity + 1
+                                      )
+                                    }
+                                    className="p-1.5 hover:bg-black/10 rounded-r-lg cursor-pointer"
                                   >
-                                    {allSectionsExpanded
-                                      ? 'Collapse all'
-                                      : 'Expand all'}
+                                    <Plus className="w-3 h-3" />
                                   </button>
                                 </div>
-                              )}
-
-                              {sections.map(([category, catItems]) => {
-                                const sectionKey = `${shop.id}::${category}`;
-                                const isSectionOpen =
-                                  isSearchingOrFiltering ||
-                                  Boolean(expandedSections[sectionKey]);
-                                const sectionCartCount = catItems.reduce(
-                                  (sum, item) =>
-                                    sum + getItemCartCount(cart, item.id),
-                                  0
-                                );
-
-                                return (
-                                  <div
-                                    key={category}
-                                    className="rounded-xl border border-nd-border overflow-hidden bg-nd-muted/35"
-                                  >
-                                    {/* Section Dropdown Trigger */}
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleSection(category)}
-                                      aria-expanded={isSectionOpen}
-                                      className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left bg-nd-muted/75 hover:bg-nd-muted transition cursor-pointer ${
-                                        isSectionOpen
-                                          ? 'border-b border-nd-border'
-                                          : ''
-                                      }`}
-                                    >
-                                      <div className="flex items-center gap-2 flex-wrap min-w-0">
-                                        <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-nd-primary">
-                                          {category}
-                                        </h3>
-                                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-surface border border-nd-border text-nd-text-muted">
-                                          {catItems.length}{' '}
-                                          {catItems.length === 1
-                                            ? 'item'
-                                            : 'items'}
-                                        </span>
-                                        {sectionCartCount > 0 && (
-                                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-accent text-nd-accent-fg">
-                                            {sectionCartCount} added
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <ChevronDown
-                                        className={`w-4 h-4 text-nd-text-muted shrink-0 transition-transform duration-200 ${
-                                          isSectionOpen ? 'rotate-180' : ''
-                                        }`}
-                                      />
-                                    </button>
-
-                                    {/* Items inside Section */}
-                                    {isSectionOpen && (
-                                      <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3 bg-nd-surface">
-                                        {catItems.map((item) => {
-                                          const variants = getItemVariants(item);
-                                          const hasVariants = variants.length > 1;
-                                          const singleKey = makeCartKey(item.id);
-                                          const qty = cart[singleKey] || 0;
-                                          const canOrder =
-                                            shop.isActive &&
-                                            item.isAvailable &&
-                                            deliveryStatus.isOpen;
-
-                                          return (
-                                            <div
-                                              key={item.id}
-                                              className={`rounded-xl border p-3.5 flex flex-col gap-3 transition ${
-                                                shop.isActive &&
-                                                item.isAvailable
-                                                  ? 'bg-white border-nd-border hover:border-nd-primary/50'
-                                                  : 'bg-nd-muted/50 border-nd-border/60 opacity-65'
-                                              }`}
-                                            >
-                                              <div className="flex items-start justify-between gap-3">
-                                                <div className="space-y-1 min-w-0">
-                                                  <div className="flex items-center gap-2">
-                                                    <VegBadge
-                                                      type={item.vegType}
-                                                    />
-                                                    <h4 className="font-bold text-sm text-nd-text leading-snug">
-                                                      {item.name}
-                                                    </h4>
-                                                  </div>
-                                                  <p className="text-sm font-extrabold text-nd-primary tabular-nums">
-                                                    {formatItemPrice(item)}
-                                                  </p>
-                                                  {item.description && (
-                                                    <p className="text-xs text-nd-text-muted line-clamp-2">
-                                                      {item.description}
-                                                    </p>
-                                                  )}
-                                                </div>
-
-                                                {!hasVariants && (
-                                                  <div className="shrink-0 pt-0.5">
-                                                    {!deliveryStatus.isOpen ? (
-                                                      <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                                        Paused
-                                                      </span>
-                                                    ) : !shop.isActive ? (
-                                                      <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                                        Shop Off
-                                                      </span>
-                                                    ) : !item.isAvailable ? (
-                                                      <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
-                                                        Out of Stock
-                                                      </span>
-                                                    ) : qty > 0 ? (
-                                                      <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-xl font-bold shadow-sm">
-                                                        <button
-                                                          type="button"
-                                                          onClick={() =>
-                                                            handleUpdateQty(
-                                                              singleKey,
-                                                              qty - 1
-                                                            )
-                                                          }
-                                                          className="p-2 hover:bg-black/10 rounded-l-xl cursor-pointer"
-                                                          aria-label={`Remove one ${item.name}`}
-                                                        >
-                                                          <Minus className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <span className="px-2 text-xs tabular-nums">
-                                                          {qty}
-                                                        </span>
-                                                        <button
-                                                          type="button"
-                                                          onClick={() =>
-                                                            handleUpdateQty(
-                                                              singleKey,
-                                                              qty + 1
-                                                            )
-                                                          }
-                                                          disabled={!canOrder}
-                                                          className="p-2 hover:bg-black/10 rounded-r-xl disabled:opacity-50 cursor-pointer"
-                                                          aria-label={`Add one ${item.name}`}
-                                                        >
-                                                          <Plus className="w-3.5 h-3.5" />
-                                                        </button>
-                                                      </div>
-                                                    ) : (
-                                                      <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                          handleUpdateQty(
-                                                            singleKey,
-                                                            1
-                                                          )
-                                                        }
-                                                        disabled={!canOrder}
-                                                        className="px-3.5 py-1.5 rounded-xl text-xs font-bold border-2 border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                                                      >
-                                                        + Add
-                                                      </button>
-                                                    )}
-                                                  </div>
-                                                )}
-
-                                                {hasVariants &&
-                                                  (!deliveryStatus.isOpen ||
-                                                    !shop.isActive ||
-                                                    !item.isAvailable) && (
-                                                    <div className="shrink-0 pt-0.5">
-                                                      <span
-                                                        className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
-                                                          !deliveryStatus.isOpen ||
-                                                          !shop.isActive
-                                                            ? 'text-rose-800 bg-rose-100 border-rose-300'
-                                                            : 'text-nd-text-muted bg-nd-muted border-nd-border'
-                                                        }`}
-                                                      >
-                                                        {!deliveryStatus.isOpen
-                                                          ? 'Paused'
-                                                          : !shop.isActive
-                                                          ? 'Shop Off'
-                                                          : 'Out of Stock'}
-                                                      </span>
-                                                    </div>
-                                                  )}
-                                              </div>
-
-                                              {/* Variant Options (Half / Full etc.) */}
-                                              {hasVariants && (
-                                                <div className="space-y-1.5 pt-2 border-t border-nd-border/60">
-                                                  {variants.map((variant, idx) => {
-                                                    const vKey = makeCartKey(
-                                                      item.id,
-                                                      idx
-                                                    );
-                                                    const vQty = cart[vKey] || 0;
-                                                    return (
-                                                      <div
-                                                        key={vKey}
-                                                        className="flex items-center justify-between gap-2 rounded-lg bg-nd-muted/45 px-2.5 py-1.5"
-                                                      >
-                                                        <div className="flex items-center gap-2 text-xs">
-                                                          <span className="font-bold text-nd-text">
-                                                            {variant.label}
-                                                          </span>
-                                                          <span className="font-extrabold text-nd-primary tabular-nums">
-                                                            ₹{variant.price}
-                                                          </span>
-                                                        </div>
-
-                                                        {vQty > 0 ? (
-                                                          <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold">
-                                                            <button
-                                                              type="button"
-                                                              onClick={() =>
-                                                                handleUpdateQty(
-                                                                  vKey,
-                                                                  vQty - 1
-                                                                )
-                                                              }
-                                                              className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
-                                                              aria-label={`Remove one ${item.name} ${variant.label}`}
-                                                            >
-                                                              <Minus className="w-3 h-3" />
-                                                            </button>
-                                                            <span className="px-2 text-[11px] tabular-nums">
-                                                              {vQty}
-                                                            </span>
-                                                            <button
-                                                              type="button"
-                                                              onClick={() =>
-                                                                handleUpdateQty(
-                                                                  vKey,
-                                                                  vQty + 1
-                                                                )
-                                                              }
-                                                              disabled={!canOrder}
-                                                              className="p-1.5 hover:bg-black/10 rounded-r-lg disabled:opacity-50 cursor-pointer"
-                                                              aria-label={`Add one ${item.name} ${variant.label}`}
-                                                            >
-                                                              <Plus className="w-3 h-3" />
-                                                            </button>
-                                                          </div>
-                                                        ) : canOrder ? (
-                                                          <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                              handleUpdateQty(
-                                                                vKey,
-                                                                1
-                                                              )
-                                                            }
-                                                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-nd-primary text-nd-primary hover:bg-nd-primary hover:text-nd-primary-fg transition cursor-pointer"
-                                                          >
-                                                            + Add
-                                                          </button>
-                                                        ) : (
-                                                          <span className="text-[11px] font-semibold text-nd-text-muted">
-                                                            Unavailable
-                                                          </span>
-                                                        )}
-                                                      </div>
-                                                    );
-                                                  })}
-                                                </div>
-                                              )}
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </section>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })()
+            ) : (
+              /* ==================== HOME PAGE: SHOPS DIRECTORY ==================== */
+              <>
+                <div className="rounded-2xl bg-nd-muted border border-nd-border p-3.5 space-y-2">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-nd-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={homeSearch}
+                      onChange={(e) => setHomeSearch(e.target.value)}
+                      placeholder="Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)"
+                      className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                    />
+                  </div>
+                  <p className="text-[11px] text-nd-text-muted px-0.5">
+                    Tap any shop to open its full menu &amp; custom order page.
+                  </p>
+                </div>
+
+                {store.shops.length === 0 ? (
+                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-12 text-center space-y-3">
+                    <div className="w-12 h-12 mx-auto rounded-2xl bg-nd-accent/35 border border-nd-accent flex items-center justify-center text-nd-primary">
+                      <Store className="w-6 h-6" />
+                    </div>
+                    <h2 className="text-base font-bold text-nd-text">
+                      No shops listed yet
+                    </h2>
+                    <p className="text-xs text-nd-text-muted max-w-sm mx-auto">
+                      Shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.
+                    </p>
+                  </div>
+                ) : homeShopCards.length === 0 ? (
+                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-10 text-center space-y-2">
+                    <p className="text-sm font-bold text-nd-text">
+                      No matching shops found
+                    </p>
+                    <p className="text-xs text-nd-text-muted">
+                      Try clearing your search query.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {homeShopCards.map((shop) => {
+                      const shopEffectivelyOpen =
+                        deliveryStatus.isOpen && shop.isActive;
+
+                      return (
+                        <button
+                          key={shop.id}
+                          type="button"
+                          onClick={() => openShop(shop.id)}
+                          className={`text-left rounded-2xl border p-4 sm:p-5 transition flex flex-col justify-between gap-4 cursor-pointer group ${
+                            shopEffectivelyOpen
+                              ? 'bg-white border-nd-border hover:border-nd-primary shadow-sm hover:shadow-md'
+                              : 'bg-nd-muted/45 border-nd-border/75 opacity-85 hover:border-nd-border'
+                          }`}
+                        >
+                          <div className="space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <h2 className="text-base sm:text-lg font-extrabold text-nd-text group-hover:text-nd-primary transition">
+                                {shop.name}
+                              </h2>
+                              <span
+                                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${
+                                  shopEffectivelyOpen
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : 'bg-rose-100 text-rose-800 border-rose-300'
+                                }`}
+                              >
+                                {!deliveryStatus.isOpen
+                                  ? 'Deliveries Paused'
+                                  : shop.isActive
+                                  ? 'Accepting Orders'
+                                  : 'Deliveries Off'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-nd-text-muted">
+                              <span className="inline-flex items-center gap-1 font-semibold text-nd-text">
+                                <MapPin className="w-3.5 h-3.5 text-nd-primary" />
+                                {shop.location}
+                              </span>
+                              <span>·</span>
+                              <span>{shop.category}</span>
+                            </div>
+
+                            {shop.description && (
+                              <p className="text-xs text-nd-text-muted line-clamp-2">
+                                {shop.description}
+                              </p>
+                            )}
+
+                            {shop.sections.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {shop.sections.slice(0, 4).map((sec) => (
+                                  <span
+                                    key={sec}
+                                    className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-nd-muted text-nd-text-muted border border-nd-border/70"
+                                  >
+                                    {sec}
+                                  </span>
+                                ))}
+                                {shop.sections.length > 4 && (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-nd-muted text-nd-text-muted">
+                                    +{shop.sections.length - 4} more
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between pt-3 border-t border-nd-border/70">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-nd-text-muted">
+                                {shop.totalItems}{' '}
+                                {shop.totalItems === 1 ? 'item' : 'items'}
+                              </span>
+                              {shop.matchingItemCount > 0 && (
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-accent/45 text-nd-text">
+                                  {shop.matchingItemCount} match
+                                </span>
+                              )}
+                              {shop.cartCount > 0 && (
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-primary text-nd-primary-fg">
+                                  {shop.cartCount} in cart
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-nd-primary group-hover:translate-x-0.5 transition-transform">
+                              <span>Open Menu</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -918,6 +1243,7 @@ export default function App() {
           <aside className="hidden lg:block sticky top-20 h-[calc(100vh-6.5rem)]">
             <CartPanel
               cart={cart}
+              customItems={customItems}
               shops={store.shops}
               menuItems={store.menuItems}
               config={store.config}
@@ -925,6 +1251,7 @@ export default function App() {
               customer={customer}
               onCustomerChange={handleCustomerChange}
               onUpdateQty={handleUpdateQty}
+              onUpdateCustomQty={handleUpdateCustomQty}
               onClearCart={handleClearCart}
               onRemoveUnavailable={handleRemoveUnavailable}
               onSubmitOrder={handleSubmitOrder}
@@ -1023,7 +1350,9 @@ export default function App() {
                   {cartSummary.totalItems === 1 ? 'item' : 'items'} in cart
                 </p>
                 <p className="text-[11px] opacity-90 font-semibold">
-                  Items ₹{cartSummary.subtotal} · Delivery {deliveryFeeLabel}
+                  {cartSummary.subtotal > 0
+                    ? `Items ₹${cartSummary.subtotal}${cartSummary.customCount > 0 ? ' + custom' : ''} · Delivery ${deliveryFeeLabel}`
+                    : `Custom order · Delivery ${deliveryFeeLabel}`}
                 </p>
               </div>
             </div>
@@ -1040,6 +1369,7 @@ export default function App() {
           <div className="w-full sm:max-w-lg h-[92vh] sm:h-[85vh]">
             <CartPanel
               cart={cart}
+              customItems={customItems}
               shops={store.shops}
               menuItems={store.menuItems}
               config={store.config}
@@ -1047,6 +1377,7 @@ export default function App() {
               customer={customer}
               onCustomerChange={handleCustomerChange}
               onUpdateQty={handleUpdateQty}
+              onUpdateCustomQty={handleUpdateCustomQty}
               onClearCart={handleClearCart}
               onRemoveUnavailable={handleRemoveUnavailable}
               onSubmitOrder={handleSubmitOrder}
@@ -1075,7 +1406,10 @@ export default function App() {
                     <span className="font-bold text-nd-primary">
                       #{submittedOrder.orderCode}
                     </span>{' '}
-                    · Items ₹{submittedOrder.subtotal} + delivery
+                    ·{' '}
+                    {submittedOrder.subtotal > 0
+                      ? `Items ₹${submittedOrder.subtotal} + delivery`
+                      : 'Custom order + delivery'}
                   </p>
                 </div>
               </div>
@@ -1191,14 +1525,20 @@ export default function App() {
                             {g.shopName}:
                           </span>{' '}
                           {g.items
-                            .map((i) => `${i.name} x${i.quantity}`)
+                            .map((i) =>
+                              i.isCustom
+                                ? `${i.name} (Custom) x${i.quantity}`
+                                : `${i.name} x${i.quantity}`
+                            )
                             .join(', ')}
                         </div>
                       ))}
                     </div>
                     <div className="flex items-center justify-between pt-2 border-t border-nd-border">
                       <span className="text-xs font-bold text-nd-text">
-                        Items: ₹{ord.subtotal} + delivery
+                        {ord.subtotal > 0
+                          ? `Items: ₹${ord.subtotal}${ord.hasCustomItems ? ' + custom' : ''} + delivery`
+                          : 'Custom order + delivery'}
                       </span>
                       <a
                         href={ord.whatsappUrl}

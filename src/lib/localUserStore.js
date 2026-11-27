@@ -1,4 +1,5 @@
 const CART_KEY = 'nightdrop_cart_v1';
+const CUSTOM_CART_KEY = 'nightdrop_custom_cart_v1';
 const CUSTOMER_KEY = 'nightdrop_customer_v1';
 const ORDERS_KEY = 'nightdrop_orders_v1';
 
@@ -37,6 +38,15 @@ export function loadCart() {
 
 export function saveCart(cart) {
   writeJson(CART_KEY, cart);
+}
+
+export function loadCustomCart() {
+  const parsed = readJson(CUSTOM_CART_KEY, []);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+export function saveCustomCart(items) {
+  writeJson(CUSTOM_CART_KEY, Array.isArray(items) ? items : []);
 }
 
 export function loadCustomerProfile() {

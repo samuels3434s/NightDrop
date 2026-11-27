@@ -20,6 +20,7 @@ export function formatWhatsAppOrderMessage({
   customer,
   groupedShops,
   subtotal,
+  hasCustomItems = false,
   deliveryFeeLabel = 'As low as ₹20',
 }) {
   const lines = [
@@ -39,19 +40,47 @@ export function formatWhatsAppOrderMessage({
 
   lines.push('', `*Order Items*`);
 
+  let detectedCustom = hasCustomItems;
   for (const group of groupedShops) {
     lines.push(`*${group.shopName}* (${group.shopLocation})`);
     for (const item of group.items) {
-      lines.push(`• ${item.name} x${item.quantity} = ₹${item.lineTotal}`);
+      if (item.isCustom) {
+        detectedCustom = true;
+        const notePart = item.note ? ` (${item.note})` : '';
+        lines.push(
+          `• [CUSTOM] ${item.name} x${item.quantity}${notePart} — Price on WhatsApp`
+        );
+      } else {
+        lines.push(`• ${item.name} x${item.quantity} = ₹${item.lineTotal}`);
+      }
     }
     lines.push('');
   }
 
+  lines.push(`*Payment Summary (Pay via WhatsApp)*`);
+
+  if (detectedCustom && subtotal > 0) {
+    lines.push(
+      `Menu Items Subtotal: ₹${subtotal}`,
+      `Custom Items: Price confirmed on WhatsApp`,
+      `Delivery Fee: Decided per order (${deliveryFeeLabel})`,
+      `*Total: ₹${subtotal} + Custom Items + Delivery Fee*`
+    );
+  } else if (detectedCustom) {
+    lines.push(
+      `Items: Custom order (prices confirmed on WhatsApp)`,
+      `Delivery Fee: Decided per order (${deliveryFeeLabel})`,
+      `*Total: Custom Items + Delivery Fee*`
+    );
+  } else {
+    lines.push(
+      `Items Subtotal: ₹${subtotal}`,
+      `Delivery Fee: Decided per order (${deliveryFeeLabel})`,
+      `*Total: ₹${subtotal} + Delivery Fee*`
+    );
+  }
+
   lines.push(
-    `*Payment Summary (Pay via WhatsApp)*`,
-    `Items Subtotal: ₹${subtotal}`,
-    `Delivery Fee: Decided per order (${deliveryFeeLabel})`,
-    `*Total: ₹${subtotal} + Delivery Fee*`,
     '',
     `Please confirm item availability, exact delivery fee, and share UPI / QR here so I can pay before dispatch.`
   );
