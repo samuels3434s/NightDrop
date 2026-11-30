@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Calendar,
   Check,
   Clock,
   Cloud,
   CloudOff,
   Edit3,
   ExternalLink,
+  IndianRupee,
   KeyRound,
   Lock,
   LogOut,
@@ -14,6 +16,7 @@ import {
   Moon,
   Plus,
   Power,
+  Receipt,
   Save,
   Settings,
   Store,
@@ -24,28 +27,40 @@ import { VegBadge } from './components/VegBadge';
 import { isFirebaseConfigured } from './lib/firebase';
 import {
   createMenuItem,
+  createOrder,
   createShop,
   DEFAULT_CONFIG,
   deleteMenuItem,
+  deleteOrder,
   deleteShop,
   deleteSuggestion,
+  ensureAdminPasswordPersisted,
   getDefaultAdminPassword,
   hashPassword,
+  saveAdminPasswordHash,
+  subscribeOrders,
   subscribeStore,
   subscribeSuggestions,
   updateConfig,
   updateMenuItem,
+  updateOrder,
   updateShop,
   updateSuggestion,
   verifyAdminPassword,
 } from './lib/firestoreStore';
+import {
+  computeMonthlySummary,
+  computeOrderTotals,
+  formatMonthLabel,
+  getOrderMonthKey,
+} from './lib/orderUtils';
 import {
   formatItemPrice,
   getItemVariants,
   parsePriceInput,
 } from './lib/priceUtils';
 import { getEffectiveDeliveryStatus } from './lib/timeUtils';
-import { normalizeWhatsAppNumber } from './lib/whatsapp';
+import { generateOrderCode, normalizeWhatsAppNumber } from './lib/whatsapp';
 
 const SESSION_AUTH_KEY = 'nightdrop_admin_unlocked_v1';
 const LAST_SECTION_KEY = 'nightdrop_admin_last_section_v1';
@@ -125,9 +140,32 @@ export default function AdminApp() {
   const [authError, setAuthError] = useState('');
 
   // Navigation & selection
-  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'suggestions' | 'settings'
+  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'orders' | 'suggestions' | 'settings'
   const [selectedShopId, setSelectedShopId] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [selectedMonth, setSelectedMonth] = useState(() => getOrderMonthKey());
+  const [editingOrderId, setEditingOrderId] = useState(null);
+  const [orderPriceDraft, setOrderPriceDraft] = useState({
+    deliveryFee: '0',
+    groups: [],
+  });
+  const [showManualOrderForm, setShowManualOrderForm] = useState(false);
+  const [manualOrderForm, setManualOrderForm] = useState({
+    customerName: '',
+    customerPhone: '',
+    customerLocation: 'Gokalpur',
+    shopName: '',
+    itemName: '',
+    quantity: '1',
+    unitPrice: '',
+    deliveryFee: '20',
+    status: 'delivered',
+  });
+  const [passwordFeedback, setPasswordFeedback] = useState({
+    type: '',
+    text: '',
+  });
 
   // Shop form state
   const [showShopForm, setShowShopForm] = useState(false);
@@ -189,11 +227,18 @@ export default function AdminApp() {
 
   useEffect(() => {
     if (!unlocked) return;
-    const unsub = subscribeSuggestions(
+    const unsubSuggestions = subscribeSuggestions(
       (list) => setSuggestions(list),
       (err) => setSyncError(err?.message || 'Failed to load suggestions.')
     );
-    return unsub;
+    const unsubOrders = subscribeOrders(
+      (list) => setOrders(list),
+      (err) => setSyncError(err?.message || 'Failed to load order history.')
+    );
+    return () => {
+      unsubSuggestions();
+      unsubOrders();
+    };
   }, [unlocked]);
 
   useEffect(() => {
@@ -250,6 +295,188 @@ export default function AdminApp() {
     [store.menuItems, selectedShopId]
   );
 
+  const availableOrderMonths = useMemo(() => {
+    const set = new Set([getOrderMonthKey()]);
+    for (const o of orders) {
+      set.add(o.monthKey || getOrderMonthKey(o.createdAt));
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    if (selectedMonth === 'all') return orders;
+    return orders.filter(
+      (o) => (o.monthKey || getOrderMonthKey(o.createdAt)) === selectedMonth
+    );
+  }, [orders, selectedMonth]);
+
+  const monthlySummary = useMemo(
+    () => computeMonthlySummary(orders, selectedMonth),
+    [orders, selectedMonth]
+  );
+
+  const handleStartEditOrderPrices = (order) => {
+    const groups = (order.groupedShops || []).map((g) => ({
+      ...g,
+      items: (g.items || []).map((item) => {
+        const qty = Math.max(1, Number(item.quantity) || 1);
+        const derivedUnit =
+          Number(item.price) > 0
+            ? String(Math.round(Number(item.price)))
+            : Number(item.lineTotal) > 0
+            ? String(Math.round(Number(item.lineTotal) / qty))
+            : '0';
+        return {
+          ...item,
+          unitPriceInput: derivedUnit,
+        };
+      }),
+    }));
+    setEditingOrderId(order.id);
+    setOrderPriceDraft({
+      deliveryFee: String(Math.max(0, Math.round(Number(order.deliveryFee) || 0))),
+      groups,
+    });
+  };
+
+  const handleSaveOrderPrices = async (order) => {
+    setSaving(true);
+    setSyncError('');
+    try {
+      let nextSubtotal = 0;
+      const nextGroups = orderPriceDraft.groups.map((g) => ({
+        ...g,
+        items: g.items.map((item) => {
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const unitPrice = Math.max(
+            0,
+            Math.round(Number(item.unitPriceInput) || 0)
+          );
+          const lineTotal = unitPrice * qty;
+          nextSubtotal += lineTotal;
+          const { unitPriceInput: _omit, ...rest } = item;
+          return {
+            ...rest,
+            price: unitPrice,
+            lineTotal,
+          };
+        }),
+      }));
+      const nextDeliveryFee = Math.max(
+        0,
+        Math.round(Number(orderPriceDraft.deliveryFee) || 0)
+      );
+      await updateOrder(order.id, {
+        groupedShops: nextGroups,
+        subtotal: nextSubtotal,
+        deliveryFee: nextDeliveryFee,
+      });
+      setEditingOrderId(null);
+      showToast('Order prices updated');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to update order prices.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOrderStatusChange = async (order, nextStatus) => {
+    try {
+      await updateOrder(order.id, { status: nextStatus });
+      showToast(`Order #${order.orderCode || ''} marked ${nextStatus}`);
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to update order status.');
+    }
+  };
+
+  const handleDeleteOrder = async (order) => {
+    if (
+      !window.confirm(
+        `Delete order #${order.orderCode || order.id} from history?`
+      )
+    ) {
+      return;
+    }
+    try {
+      await deleteOrder(order.id);
+      showToast('Order removed');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to delete order.');
+    }
+  };
+
+  const handleAddManualOrder = async (e) => {
+    e.preventDefault();
+    const cleanItem = manualOrderForm.itemName.trim();
+    const cleanShop = manualOrderForm.shopName.trim() || 'Manual / Direct Order';
+    if (!cleanItem) return;
+    const qty = Math.max(1, Math.round(Number(manualOrderForm.quantity) || 1));
+    const unitPrice = Math.max(
+      0,
+      Math.round(Number(manualOrderForm.unitPrice) || 0)
+    );
+    const lineTotal = unitPrice * qty;
+    const deliveryFee = Math.max(
+      0,
+      Math.round(Number(manualOrderForm.deliveryFee) || 0)
+    );
+    setSaving(true);
+    setSyncError('');
+    try {
+      const createdAt = new Date().toISOString();
+      await createOrder({
+        orderCode: generateOrderCode(),
+        createdAt,
+        monthKey: getOrderMonthKey(createdAt),
+        customer: {
+          name: manualOrderForm.customerName.trim() || 'Walk-in / WhatsApp',
+          phone: manualOrderForm.customerPhone.trim(),
+          location: manualOrderForm.customerLocation.trim() || 'Gokalpur',
+          address: '',
+          notes: 'Manual entry',
+        },
+        groupedShops: [
+          {
+            shopId: 'manual',
+            shopName: cleanShop,
+            shopLocation: manualOrderForm.customerLocation.trim() || 'Campus',
+            items: [
+              {
+                cartKey: `manual_${Date.now()}`,
+                name: cleanItem,
+                price: unitPrice,
+                quantity: qty,
+                lineTotal,
+                vegType: 'veg',
+              },
+            ],
+          },
+        ],
+        subtotal: lineTotal,
+        deliveryFee,
+        status: manualOrderForm.status,
+        isManual: true,
+      });
+      setManualOrderForm({
+        customerName: '',
+        customerPhone: '',
+        customerLocation: 'Gokalpur',
+        shopName: '',
+        itemName: '',
+        quantity: '1',
+        unitPrice: '',
+        deliveryFee: '20',
+        status: 'delivered',
+      });
+      setShowManualOrderForm(false);
+      showToast('Order recorded in history');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to record order.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -258,6 +485,9 @@ export default function AdminApp() {
       setAuthError('Incorrect password.');
       return;
     }
+    ensureAdminPasswordPersisted(store.config).catch(() => {
+      // Non-blocking: persists initial hash if database field was still empty
+    });
     window.sessionStorage.setItem(SESSION_AUTH_KEY, '1');
     setUnlocked(true);
     setPasswordInput('');
@@ -426,9 +656,42 @@ export default function AdminApp() {
     }
   };
 
+  const handleSaveAdminPassword = async () => {
+    const clean = settingsForm.newPassword.trim();
+    setPasswordFeedback({ type: '', text: '' });
+    setSyncError('');
+    if (clean.length < 4) {
+      setPasswordFeedback({
+        type: 'error',
+        text: 'New password must be at least 4 characters.',
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextHash = await hashPassword(clean);
+      await saveAdminPasswordHash(nextHash);
+      setSettingsForm((prev) => ({ ...prev, newPassword: '' }));
+      setPasswordFeedback({
+        type: 'success',
+        text: 'New admin password saved in database.',
+      });
+      showToast('Admin password saved in database');
+    } catch (err) {
+      setPasswordFeedback({
+        type: 'error',
+        text: err?.message || 'Could not save password to database.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setSaving(true);
+    setPasswordFeedback({ type: '', text: '' });
+    setSyncError('');
     try {
       const normalizedWa = normalizeWhatsAppNumber(settingsForm.whatsappNumber);
       const patch = {
@@ -445,19 +708,30 @@ export default function AdminApp() {
         allowCustomShopOrders: settingsForm.allowCustomShopOrders !== false,
       };
 
-      if (settingsForm.newPassword.trim()) {
-        if (settingsForm.newPassword.trim().length < 4) {
+      const pendingPwd = settingsForm.newPassword.trim();
+      if (pendingPwd) {
+        if (pendingPwd.length < 4) {
+          setPasswordFeedback({
+            type: 'error',
+            text: 'New password must be at least 4 characters.',
+          });
           setSyncError('New password must be at least 4 characters.');
           setSaving(false);
           return;
         }
-        patch.adminPasswordHash = await hashPassword(
-          settingsForm.newPassword.trim()
-        );
+        const nextHash = await hashPassword(pendingPwd);
+        await saveAdminPasswordHash(nextHash);
+        patch.adminPasswordHash = nextHash;
       }
 
       await updateConfig(patch);
       setSettingsForm((prev) => ({ ...prev, newPassword: '' }));
+      if (pendingPwd) {
+        setPasswordFeedback({
+          type: 'success',
+          text: 'New admin password saved in database.',
+        });
+      }
       showToast('Settings saved');
     } catch (err) {
       setSyncError(err?.message || 'Failed to save settings.');
@@ -737,7 +1011,7 @@ export default function AdminApp() {
         </section>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-2 border-b border-nd-border pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-nd-border pb-3">
           <button
             type="button"
             onClick={() => setActiveTab('shops')}
@@ -749,6 +1023,19 @@ export default function AdminApp() {
           >
             <Store className="w-4 h-4" />
             <span>Shops & Menus ({store.shops.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('orders')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              activeTab === 'orders'
+                ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                : 'bg-nd-muted text-nd-text-muted border-nd-border hover:text-nd-text'
+            }`}
+          >
+            <Receipt className="w-4 h-4" />
+            <span>Order History ({orders.length})</span>
           </button>
 
           <button
@@ -1324,7 +1611,499 @@ export default function AdminApp() {
           </div>
         )}
 
-        {/* Tab 2: Private Suggestions Inbox */}
+        {/* Tab 2: Order History & Monthly Totals */}
+        {activeTab === 'orders' && (
+          <div className="space-y-4">
+            {/* Monthly Summary + Month Filter Header */}
+            <div className="rounded-2xl bg-nd-muted/75 border border-nd-border p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-extrabold flex items-center gap-2 text-nd-text">
+                    <Receipt className="w-4 h-4 text-nd-primary" />
+                    Order History &amp; Monthly Totals
+                  </h2>
+                  <p className="text-xs text-nd-text-muted mt-0.5">
+                    Every website order is logged here with item prices. Edit custom/grocery prices or delivery fee once confirmed on WhatsApp.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-nd-border px-2.5 py-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-nd-primary" />
+                    <select
+                      value={selectedMonth}
+                      onChange={(e) => setSelectedMonth(e.target.value)}
+                      className="text-xs font-bold text-nd-text bg-transparent focus:outline-none cursor-pointer"
+                    >
+                      <option value="all">All Months</option>
+                      {availableOrderMonths.map((mk) => (
+                        <option key={mk} value={mk}>
+                          {formatMonthLabel(mk)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowManualOrderForm((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-3 py-1.5 text-xs transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Manual Order</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Monthly KPIs */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl bg-white border border-nd-border p-3.5">
+                  <p className="text-[11px] font-semibold text-nd-text-muted uppercase tracking-wider">
+                    {selectedMonth === 'all'
+                      ? 'All-Time Order Price'
+                      : `${formatMonthLabel(selectedMonth)} Order Price`}
+                  </p>
+                  <p className="text-xl font-extrabold text-nd-primary mt-1 flex items-center tabular-nums">
+                    <IndianRupee className="w-4 h-4 mr-0.5 shrink-0" />
+                    {monthlySummary.totalAmount}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white border border-nd-border p-3.5">
+                  <p className="text-[11px] font-semibold text-nd-text-muted uppercase tracking-wider">
+                    Items Price
+                  </p>
+                  <p className="text-xl font-extrabold text-nd-text mt-1 tabular-nums">
+                    ₹{monthlySummary.itemsTotal}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white border border-nd-border p-3.5">
+                  <p className="text-[11px] font-semibold text-nd-text-muted uppercase tracking-wider">
+                    Delivery Fees
+                  </p>
+                  <p className="text-xl font-extrabold text-nd-text mt-1 tabular-nums">
+                    ₹{monthlySummary.deliveryFeeTotal}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-white border border-nd-border p-3.5">
+                  <p className="text-[11px] font-semibold text-nd-text-muted uppercase tracking-wider">
+                    Active Orders
+                  </p>
+                  <p className="text-xl font-extrabold text-nd-text mt-1 tabular-nums">
+                    {monthlySummary.orderCount}
+                  </p>
+                </div>
+              </div>
+
+              {/* Manual Order Entry Form */}
+              {showManualOrderForm && (
+                <form
+                  onSubmit={handleAddManualOrder}
+                  className="rounded-xl bg-white border border-nd-border p-4 space-y-3"
+                >
+                  <p className="text-xs font-extrabold text-nd-primary">
+                    Record Manual / WhatsApp Order
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      type="text"
+                      value={manualOrderForm.customerName}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          customerName: e.target.value,
+                        })
+                      }
+                      placeholder="Customer Name"
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="text"
+                      value={manualOrderForm.customerPhone}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          customerPhone: e.target.value,
+                        })
+                      }
+                      placeholder="Phone (optional)"
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="text"
+                      value={manualOrderForm.customerLocation}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          customerLocation: e.target.value,
+                        })
+                      }
+                      placeholder="Location (e.g. Gokalpur)"
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                    <input
+                      type="text"
+                      value={manualOrderForm.shopName}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          shopName: e.target.value,
+                        })
+                      }
+                      placeholder="Shop / Grocery"
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="text"
+                      value={manualOrderForm.itemName}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          itemName: e.target.value,
+                        })
+                      }
+                      placeholder="Item Name *"
+                      required
+                      className="sm:col-span-2 rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={manualOrderForm.quantity}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          quantity: e.target.value,
+                        })
+                      }
+                      placeholder="Qty"
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={manualOrderForm.unitPrice}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          unitPrice: e.target.value,
+                        })
+                      }
+                      placeholder="Unit Price (₹)"
+                      required
+                      className="rounded-lg bg-nd-surface border border-nd-border px-3 py-2 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-nd-text-muted">
+                        Delivery ₹:
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={manualOrderForm.deliveryFee}
+                        onChange={(e) =>
+                          setManualOrderForm({
+                            ...manualOrderForm,
+                            deliveryFee: e.target.value,
+                          })
+                        }
+                        className="w-20 rounded-lg bg-nd-surface border border-nd-border px-2.5 py-1.5 text-xs text-nd-text focus:outline-none focus:border-nd-primary"
+                      />
+                    </div>
+                    <select
+                      value={manualOrderForm.status}
+                      onChange={(e) =>
+                        setManualOrderForm({
+                          ...manualOrderForm,
+                          status: e.target.value,
+                        })
+                      }
+                      className="rounded-lg bg-nd-surface border border-nd-border px-2.5 py-1.5 text-xs font-bold text-nd-text focus:outline-none"
+                    >
+                      <option value="delivered">Delivered</option>
+                      <option value="pending">Pending</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-lg bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-4 py-1.5 text-xs cursor-pointer"
+                    >
+                      Save Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowManualOrderForm(false)}
+                      className="rounded-lg bg-nd-muted border border-nd-border text-nd-text-muted px-3 py-1.5 text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Order Cards List */}
+            {filteredOrders.length === 0 ? (
+              <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-10 text-center space-y-1">
+                <p className="text-sm font-bold text-nd-text">
+                  No orders in {selectedMonth === 'all' ? 'history' : formatMonthLabel(selectedMonth)}
+                </p>
+                <p className="text-xs text-nd-text-muted">
+                  Orders placed by customers on NightDrop will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredOrders.map((order) => {
+                  const totals = computeOrderTotals(order);
+                  const isEditingPrices = editingOrderId === order.id;
+
+                  return (
+                    <div
+                      key={order.id}
+                      className={`rounded-2xl border p-4 space-y-3 ${
+                        order.status === 'cancelled'
+                          ? 'bg-nd-muted/40 border-nd-border opacity-70'
+                          : 'bg-white border-nd-border shadow-xs'
+                      }`}
+                    >
+                      {/* Top Order Bar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nd-border/70 pb-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-extrabold text-nd-primary">
+                            #{order.orderCode || order.id.slice(0, 6)}
+                          </span>
+                          <span className="text-xs font-bold text-nd-text">
+                            {order.customer?.name || 'Customer'}
+                          </span>
+                          {order.customer?.phone && (
+                            <span className="text-[11px] text-nd-text-muted">
+                              · {order.customer.phone}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-nd-text-muted">
+                            ·{' '}
+                            {order.createdAt
+                              ? new Date(order.createdAt).toLocaleString()
+                              : ''}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={order.status || 'pending'}
+                            onChange={(e) =>
+                              handleOrderStatusChange(order, e.target.value)
+                            }
+                            className={`rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer focus:outline-none ${
+                              order.status === 'delivered'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : order.status === 'cancelled'
+                                ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                : 'bg-nd-accent/35 text-nd-text border-nd-accent'
+                            }`}
+                          >
+                            <option value="pending">Pending</option>
+                            <option value="delivered">Delivered</option>
+                            <option value="cancelled">Cancelled</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isEditingPrices
+                                ? setEditingOrderId(null)
+                                : handleStartEditOrderPrices(order)
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-nd-border bg-nd-muted hover:bg-nd-border/60 px-2.5 py-1 text-[11px] font-bold text-nd-text cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3 text-nd-primary" />
+                            <span>
+                              {isEditingPrices ? 'Cancel' : 'Edit Prices'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOrder(order)}
+                            className="p-1.5 rounded-lg text-nd-text-muted hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            aria-label="Delete order"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Address */}
+                      {(order.customer?.location || order.customer?.address) && (
+                        <p className="text-[11px] text-nd-text-muted">
+                          <MapPin className="w-3 h-3 text-nd-primary inline mr-1" />
+                          {order.customer?.location}
+                          {order.customer?.address
+                            ? ` · ${order.customer.address}`
+                            : ''}
+                          {order.customer?.notes
+                            ? ` · Note: ${order.customer.notes}`
+                            : ''}
+                        </p>
+                      )}
+
+                      {/* Items + Prices */}
+                      {isEditingPrices ? (
+                        <div className="rounded-xl bg-nd-muted/65 border border-nd-border p-3 space-y-3">
+                          {orderPriceDraft.groups.map((grp, gIdx) => (
+                            <div key={grp.shopId || gIdx} className="space-y-1.5">
+                              <p className="text-[11px] font-extrabold text-nd-primary uppercase">
+                                {grp.shopName}
+                              </p>
+                              {grp.items.map((item, iIdx) => (
+                                <div
+                                  key={item.cartKey || iIdx}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white rounded-lg border border-nd-border px-2.5 py-1.5"
+                                >
+                                  <span className="font-semibold text-nd-text">
+                                    {item.name} × {item.quantity}
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] text-nd-text-muted">
+                                      Unit ₹
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={item.unitPriceInput}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setOrderPriceDraft((prev) => ({
+                                          ...prev,
+                                          groups: prev.groups.map((g, gi) =>
+                                            gi !== gIdx
+                                              ? g
+                                              : {
+                                                  ...g,
+                                                  items: g.items.map((it, ii) =>
+                                                    ii !== iIdx
+                                                      ? it
+                                                      : {
+                                                          ...it,
+                                                          unitPriceInput: val,
+                                                        }
+                                                  ),
+                                                }
+                                          ),
+                                        }));
+                                      }}
+                                      className="w-20 rounded border border-nd-border px-2 py-1 text-xs font-bold text-nd-text focus:outline-none focus:border-nd-primary"
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-nd-border">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-nd-text-muted">
+                                Delivery Fee ₹:
+                              </span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={orderPriceDraft.deliveryFee}
+                                onChange={(e) =>
+                                  setOrderPriceDraft((prev) => ({
+                                    ...prev,
+                                    deliveryFee: e.target.value,
+                                  }))
+                                }
+                                className="w-24 rounded-lg bg-white border border-nd-border px-2.5 py-1 text-xs font-bold text-nd-text focus:outline-none focus:border-nd-primary"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleSaveOrderPrices(order)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-3.5 py-1.5 text-xs cursor-pointer"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>Save Prices</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {(order.groupedShops || []).map((grp, gIdx) => (
+                            <div
+                              key={grp.shopId || gIdx}
+                              className="rounded-xl bg-nd-muted/45 border border-nd-border/80 px-3 py-2 space-y-1"
+                            >
+                              <p className="text-[11px] font-extrabold text-nd-primary uppercase">
+                                {grp.shopName}
+                              </p>
+                              {(grp.items || []).map((item, iIdx) => {
+                                const qty = Math.max(1, Number(item.quantity) || 1);
+                                const unit = Number(item.price) || 0;
+                                const line =
+                                  unit > 0
+                                    ? unit * qty
+                                    : Number(item.lineTotal) || 0;
+                                return (
+                                  <div
+                                    key={item.cartKey || iIdx}
+                                    className="flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <span className="text-nd-text font-medium">
+                                      {item.name} × {qty}
+                                      {item.note ? ` (${item.note})` : ''}
+                                    </span>
+                                    <span className="font-bold tabular-nums text-nd-text shrink-0">
+                                      {line > 0 ? (
+                                        `₹${line}`
+                                      ) : (
+                                        <span className="text-[11px] font-bold text-amber-700 bg-nd-accent/35 px-1.5 py-0.5 rounded">
+                                          Price TBD
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Order Footer Totals */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-nd-border/70 text-xs">
+                        <span className="text-nd-text-muted">
+                          Items: <strong className="text-nd-text">₹{totals.itemsTotal}</strong>
+                          {' · '}Delivery:{' '}
+                          <strong className="text-nd-text">₹{totals.deliveryFee}</strong>
+                          {totals.hasUnpricedItems && (
+                            <span className="ml-2 text-amber-700 font-semibold">
+                              (click Edit Prices to fill custom/grocery price)
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-sm font-extrabold text-nd-primary tabular-nums">
+                          Total: ₹{totals.grandTotal}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Private Suggestions Inbox */}
         {activeTab === 'suggestions' && (
           <div className="max-w-3xl rounded-2xl bg-nd-muted/60 border border-nd-border p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-nd-border pb-3">
@@ -1537,23 +2316,60 @@ export default function AdminApp() {
               </span>
             </label>
 
-            <div className="pt-2 border-t border-nd-border">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-nd-text-muted mb-1">
-                <KeyRound className="w-3.5 h-3.5 text-nd-primary" />
-                Change Admin Password (leave blank to keep current)
-              </label>
-              <input
-                type="password"
-                value={settingsForm.newPassword}
-                onChange={(e) =>
-                  setSettingsForm({
-                    ...settingsForm,
-                    newPassword: e.target.value,
-                  })
-                }
-                placeholder="Enter new admin password (min 4 chars)"
-                className="w-full rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text focus:outline-none focus:border-nd-primary"
-              />
+            <div className="pt-3 border-t border-nd-border space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-medium text-nd-text-muted">
+                  <KeyRound className="w-3.5 h-3.5 text-nd-primary" />
+                  Admin Password (saved in database)
+                </label>
+                <span
+                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                    store.config.adminPasswordHash
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-nd-accent/35 text-nd-text border-nd-accent'
+                  }`}
+                >
+                  {store.config.adminPasswordHash
+                    ? 'Saved in database'
+                    : 'Using preset default'}
+                </span>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={settingsForm.newPassword}
+                  onChange={(e) =>
+                    setSettingsForm({
+                      ...settingsForm,
+                      newPassword: e.target.value,
+                    })
+                  }
+                  placeholder="Enter new admin password (min 4 chars)"
+                  className="flex-1 rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text focus:outline-none focus:border-nd-primary"
+                />
+                <button
+                  type="button"
+                  disabled={saving || !settingsForm.newPassword.trim()}
+                  onClick={handleSaveAdminPassword}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-nd-accent hover:bg-nd-accent-hover disabled:opacity-50 text-nd-accent-fg font-bold px-4 py-2 text-xs whitespace-nowrap transition cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Save New Password</span>
+                </button>
+              </div>
+
+              {passwordFeedback.text && (
+                <p
+                  className={`text-xs font-medium rounded-lg px-3 py-2 border ${
+                    passwordFeedback.type === 'error'
+                      ? 'text-rose-800 bg-rose-100 border-rose-300'
+                      : 'text-emerald-900 bg-emerald-100 border-emerald-300'
+                  }`}
+                >
+                  {passwordFeedback.text}
+                </p>
+              )}
             </div>
 
             <button

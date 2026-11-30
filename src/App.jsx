@@ -20,6 +20,7 @@ import {
   ShoppingBag,
   ShoppingBasket,
   Sparkles,
+  Star,
   Store,
   Trash2,
   UtensilsCrossed,
@@ -28,10 +29,14 @@ import {
 import { CartPanel } from './components/CartPanel';
 import { VegBadge } from './components/VegBadge';
 import {
+  createOrder,
+  createReview,
   createSuggestion,
   DEFAULT_CONFIG,
+  subscribeReviews,
   subscribeStore,
 } from './lib/firestoreStore';
+import { getOrderMonthKey } from './lib/orderUtils';
 import {
   appendOrderHistory,
   clearOrderHistory,
@@ -67,12 +72,13 @@ function readShopIdFromUrl() {
   }
 }
 
-function readTermsFromUrl() {
+function readPageFromUrl() {
   try {
     const params = new URLSearchParams(window.location.search);
-    return params.get('page') === 'terms';
+    const page = params.get('page');
+    return page === 'terms' || page === 'reviews' ? page : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -102,7 +108,9 @@ export default function App() {
   // Navigation: null = Home shops directory, string = Dedicated Shop Page
   const [storeSection, setStoreSection] = useState(() => readSectionFromUrl());
   const [activeShopId, setActiveShopId] = useState(() => readShopIdFromUrl());
-  const [showTerms, setShowTerms] = useState(() => readTermsFromUrl());
+  const [activePage, setActivePage] = useState(() => readPageFromUrl()); // null | 'terms' | 'reviews'
+  const showTerms = activePage === 'terms';
+  const showReviews = activePage === 'reviews';
   const [homeSearch, setHomeSearch] = useState('');
   const [shopSearch, setShopSearch] = useState('');
   const [vegFilter, setVegFilter] = useState('all'); // 'all' | 'veg' | 'non-veg' | 'egg'
@@ -141,6 +149,16 @@ export default function App() {
   const [suggestionSent, setSuggestionSent] = useState(false);
   const [suggestionError, setSuggestionError] = useState('');
 
+  // Public customer reviews state (latest 10 reviews)
+  const [reviews, setReviews] = useState([]);
+  const [reviewName, setReviewName] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewItemOrShop, setReviewItemOrShop] = useState('');
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSending, setReviewSending] = useState(false);
+  const [reviewSent, setReviewSent] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+
   useEffect(() => {
     const unsub = subscribeStore(
       (data) => {
@@ -151,6 +169,11 @@ export default function App() {
         setLoading(false);
       }
     );
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeReviews((list) => setReviews(list), undefined, 10);
     return unsub;
   }, []);
 
@@ -173,7 +196,7 @@ export default function App() {
     const onPopState = () => {
       setStoreSection(readSectionFromUrl());
       setActiveShopId(readShopIdFromUrl());
-      setShowTerms(readTermsFromUrl());
+      setActivePage(readPageFromUrl());
       setShopSearch('');
       setVegFilter('all');
       setActiveSection('all');
@@ -186,7 +209,7 @@ export default function App() {
     const targetShop = store.shops.find((s) => s.id === shopId);
     const nextSection = targetShop ? getShopSection(targetShop) : storeSection;
     setStoreSection(nextSection);
-    setShowTerms(false);
+    setActivePage(null);
     setActiveShopId(shopId);
     setShopSearch('');
     setVegFilter('all');
@@ -207,19 +230,22 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openTerms = () => {
+  const openPage = (pageName) => {
     setMobileCartOpen(false);
     setActiveShopId(null);
-    setShowTerms(true);
+    setActivePage(pageName);
     const url = new URL(window.location.href);
     url.searchParams.delete('shop');
-    url.searchParams.set('page', 'terms');
-    window.history.pushState({ page: 'terms' }, '', url.toString());
+    url.searchParams.set('page', pageName);
+    window.history.pushState({ page: pageName }, '', url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openTerms = () => openPage('terms');
+  const openReviews = () => openPage('reviews');
+
   const goHome = () => {
-    setShowTerms(false);
+    setActivePage(null);
     setActiveShopId(null);
     setShopSearch('');
     setVegFilter('all');
@@ -238,9 +264,9 @@ export default function App() {
 
   const switchSection = (nextRawSection) => {
     const nextSection = normalizeStoreSection(nextRawSection);
-    const isLeavingDetail = Boolean(activeShopId) || showTerms;
+    const isLeavingDetail = Boolean(activeShopId) || Boolean(activePage);
     setStoreSection(nextSection);
-    setShowTerms(false);
+    setActivePage(null);
     setActiveShopId(null);
     setHomeSearch('');
     setShopSearch('');
@@ -618,9 +644,11 @@ export default function App() {
     });
     const whatsappUrl = buildWhatsAppUrl(store.config.whatsappNumber, message);
 
+    const createdAt = new Date().toISOString();
     const record = {
       orderCode,
-      createdAt: new Date().toISOString(),
+      createdAt,
+      monthKey: getOrderMonthKey(createdAt),
       customer: cleanCustomer,
       groupedShops,
       subtotal,
@@ -638,6 +666,10 @@ export default function App() {
     setCustomItems([]);
     saveCart({});
     saveCustomCart([]);
+
+    createOrder(record).catch(() => {
+      // Non-blocking: WhatsApp checkout still opens immediately
+    });
 
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
   };
@@ -674,6 +706,35 @@ export default function App() {
       );
     } finally {
       setSuggestionSending(false);
+    }
+  };
+
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    setReviewError('');
+    if (reviewComment.trim().length < 3) {
+      setReviewError('Please write a short review first.');
+      return;
+    }
+    setReviewSending(true);
+    try {
+      await createReview({
+        name: reviewName,
+        rating: reviewRating,
+        itemOrShop: reviewItemOrShop,
+        comment: reviewComment,
+      });
+      setReviewComment('');
+      setReviewItemOrShop('');
+      setReviewName('');
+      setReviewRating(5);
+      setReviewSent(true);
+    } catch (err) {
+      setReviewError(
+        err?.message || 'Could not post review right now. Please try again.'
+      );
+    } finally {
+      setReviewSending(false);
     }
   };
 
@@ -728,6 +789,33 @@ export default function App() {
               <Clock className="w-3.5 h-3.5 text-nd-primary" />
               <span>Delivery: {deliveryFeeLabel}</span>
             </div>
+            <button
+              type="button"
+              onClick={openReviews}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                showReviews
+                  ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                  : 'bg-nd-muted hover:bg-nd-border/60 border-nd-border text-nd-text'
+              }`}
+            >
+              <Star
+                className={`w-4 h-4 ${
+                  showReviews ? 'text-nd-primary-fg fill-current' : 'text-nd-primary'
+                }`}
+              />
+              <span className="hidden sm:inline">Reviews</span>
+              {reviews.length > 0 && (
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                    showReviews
+                      ? 'bg-white/20 text-nd-primary-fg'
+                      : 'bg-nd-accent text-nd-accent-fg'
+                  }`}
+                >
+                  {reviews.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
@@ -823,8 +911,210 @@ export default function App() {
           </div>
         )}
 
-        {/* Either Dedicated T&C Page OR 2-column Storefront + Cart */}
-        {showTerms ? (
+        {/* Either Dedicated Reviews Page, T&C Page OR 2-column Storefront + Cart */}
+        {showReviews ? (
+          <section className="max-w-3xl mx-auto space-y-5">
+            <button
+              type="button"
+              onClick={goHome}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-nd-muted hover:bg-nd-border/60 border border-nd-border px-3.5 py-2 text-xs font-bold text-nd-text transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-nd-primary" />
+              <span>Back to {store.config.brandName || 'NightDrop'}</span>
+            </button>
+
+            <div className="rounded-2xl bg-nd-muted/75 border border-nd-border p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-nd-primary text-nd-primary-fg flex items-center justify-center shrink-0">
+                    <Star className="w-5 h-5 fill-current" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-extrabold text-nd-text">
+                      Customer Reviews
+                    </h2>
+                    <p className="text-xs text-nd-text-muted mt-0.5">
+                      Showing the latest {Math.min(10, reviews.length || 10)} reviews from campus orders
+                    </p>
+                  </div>
+                </div>
+
+                {reviews.length > 0 && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-nd-border px-3 py-1.5 text-xs font-extrabold text-nd-text">
+                    <Star className="w-4 h-4 text-nd-accent fill-current" />
+                    <span>
+                      {(
+                        reviews.reduce((sum, r) => sum + (Number(r.rating) || 5), 0) /
+                        reviews.length
+                      ).toFixed(1)}
+                      /5
+                    </span>
+                    <span className="text-nd-text-muted font-medium">
+                      ({reviews.length} {reviews.length === 1 ? 'review' : 'reviews'})
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {reviewSent ? (
+                <div className="rounded-xl bg-emerald-100 border border-emerald-300 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                    <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Thank you! Your review is now live.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReviewSent(false)}
+                    className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    Write another review
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSubmitReview}
+                  className="rounded-xl bg-white border border-nd-border p-4 space-y-3"
+                >
+                  <p className="text-xs font-extrabold text-nd-primary">
+                    Leave a Review
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-nd-text-muted">
+                      Rating:
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setReviewRating(star)}
+                          className="p-1 cursor-pointer transition hover:scale-110"
+                          aria-label={`Rate ${star} stars`}
+                        >
+                          <Star
+                            className={`w-5 h-5 ${
+                              star <= reviewRating
+                                ? 'text-nd-accent fill-current'
+                                : 'text-nd-border'
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-xs font-bold text-nd-text">
+                      {reviewRating}/5
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={reviewName}
+                      onChange={(e) => setReviewName(e.target.value)}
+                      placeholder="Your name (optional)"
+                      maxLength={60}
+                      className="rounded-xl bg-nd-surface border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                    />
+                    <input
+                      type="text"
+                      value={reviewItemOrShop}
+                      onChange={(e) => setReviewItemOrShop(e.target.value)}
+                      placeholder="Shop or item ordered (optional)"
+                      maxLength={80}
+                      className="rounded-xl bg-nd-surface border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="How was your delivery speed, packaging, or food/grocery experience?"
+                    maxLength={600}
+                    required
+                    className="w-full rounded-xl bg-nd-surface border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary resize-none"
+                  />
+
+                  {reviewError && (
+                    <p className="text-xs font-medium text-rose-800 bg-rose-100 border border-rose-300 rounded-lg px-3 py-2">
+                      {reviewError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={reviewSending}
+                    className="inline-flex items-center gap-2 rounded-xl bg-nd-primary hover:bg-nd-primary-hover disabled:opacity-50 text-nd-primary-fg font-bold px-4 py-2 text-xs sm:text-sm transition cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{reviewSending ? 'Posting...' : 'Post Review'}</span>
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-extrabold text-nd-text px-1">
+                Last 10 Reviews
+              </h3>
+
+              {reviews.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-nd-border p-10 text-center space-y-2">
+                  <Star className="w-7 h-7 text-nd-accent mx-auto" />
+                  <p className="text-sm font-bold text-nd-text">
+                    No reviews yet
+                  </p>
+                  <p className="text-xs text-nd-text-muted">
+                    Be the first to share your experience with NightDrop!
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {reviews.slice(0, 10).map((rev) => (
+                    <article
+                      key={rev.id}
+                      className="rounded-2xl bg-white border border-nd-border p-4 space-y-2 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-extrabold text-nd-text">
+                            {rev.name || 'Verified Customer'}
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`w-3.5 h-3.5 ${
+                                  s <= (Number(rev.rating) || 5)
+                                    ? 'text-nd-accent fill-current'
+                                    : 'text-nd-border'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          {rev.itemOrShop && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-nd-muted text-nd-text-muted border border-nd-border/70">
+                              {rev.itemOrShop}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-nd-text-muted">
+                          {rev.createdAt
+                            ? new Date(rev.createdAt).toLocaleString()
+                            : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-nd-text leading-relaxed whitespace-pre-wrap">
+                        {rev.comment}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : showTerms ? (
           <section className="max-w-3xl mx-auto space-y-5">
             <button
               type="button"
@@ -1578,35 +1868,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Quick-Fill Common Essentials */}
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-nd-text-muted">
-                      Quick fill common items:
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        'Amul Milk 1L',
-                        'Brown Bread',
-                        'Eggs (6 pcs)',
-                        'Curd / Dahi',
-                        'Cold Drink',
-                        'Chips / Biscuits',
-                        'Maggi Pack',
-                        'Water Bottle',
-                      ].map((suggestion) => (
-                        <button
-                          key={suggestion}
-                          type="button"
-                          disabled={!deliveryStatus.isOpen}
-                          onClick={() => setGroceryItemName(suggestion)}
-                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-white border border-nd-border text-nd-text hover:border-nd-primary hover:text-nd-primary disabled:opacity-50 transition cursor-pointer"
-                        >
-                          + {suggestion}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <form onSubmit={handleAddGroceryItem} className="space-y-3 pt-1">
                     <div className="flex flex-col sm:flex-row gap-2.5">
                       <input
@@ -2148,7 +2409,7 @@ export default function App() {
         )}
 
         {/* Private Suggestions Box */}
-        {!showTerms && (
+        {!activePage && (
         <section className="mt-8 rounded-2xl bg-nd-muted/75 border border-nd-border p-4 sm:p-6">
           <div className="max-w-2xl space-y-3">
             <div className="flex items-start gap-3">
@@ -2233,6 +2494,14 @@ export default function App() {
             {store.config.operatingHoursLabel || 'After 8:30 PM'}
           </p>
           <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={openReviews}
+              className="inline-flex items-center gap-1.5 font-bold text-nd-primary hover:underline cursor-pointer"
+            >
+              <Star className="w-3.5 h-3.5" />
+              <span>Reviews</span>
+            </button>
             <button
               type="button"
               onClick={openTerms}

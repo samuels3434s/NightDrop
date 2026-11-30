@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { firestore, isFirebaseConfigured } from './firebase';
+import { getOrderMonthKey } from './orderUtils';
 import { normalizeStoreSection, STORE_SECTIONS } from './sectionUtils';
 
 const LOCAL_STORE_KEY = 'nightdrop_local_db_v1';
@@ -38,6 +39,8 @@ const INITIAL_LOCAL_STATE = {
   shops: [],
   menuItems: [],
   suggestions: [],
+  reviews: [],
+  orders: [],
 };
 
 // Lightweight deterministic hash fallback when crypto.subtle is unavailable (e.g. non-HTTPS LAN testing)
@@ -88,6 +91,8 @@ function readLocalStore() {
       shops: Array.isArray(parsed.shops) ? parsed.shops : [],
       menuItems: Array.isArray(parsed.menuItems) ? parsed.menuItems : [],
       suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+      reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
+      orders: Array.isArray(parsed.orders) ? parsed.orders : [],
     };
   } catch {
     return structuredClone(INITIAL_LOCAL_STATE);
@@ -131,6 +136,7 @@ export function subscribeStore(onChange, onError) {
 
   let latest = {
     config: { ...DEFAULT_CONFIG },
+    authHash: '',
     shops: [],
     menuItems: [],
   };
@@ -138,8 +144,11 @@ export function subscribeStore(onChange, onError) {
 
   const emitIfReady = () => {
     if (readyFlags.config && readyFlags.shops && readyFlags.items) {
+      const mergedConfig = latest.authHash
+        ? { ...latest.config, adminPasswordHash: latest.authHash }
+        : latest.config;
       onChange({
-        config: latest.config,
+        config: mergedConfig,
         shops: [...latest.shops].sort(
           (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
         ),
@@ -155,9 +164,10 @@ export function subscribeStore(onChange, onError) {
     configRef,
     async (snap) => {
       if (!snap.exists()) {
-        // Initialize default config document once in Firestore
+        // Initialize default config document once in Firestore (without overwriting auth hash)
+        const { adminPasswordHash: _ignored, ...safeDefaults } = DEFAULT_CONFIG;
         try {
-          await setDoc(configRef, DEFAULT_CONFIG, { merge: true });
+          await setDoc(configRef, safeDefaults, { merge: true });
         } catch (err) {
           onError?.(err);
         }
@@ -169,6 +179,20 @@ export function subscribeStore(onChange, onError) {
       emitIfReady();
     },
     (err) => onError?.(err)
+  );
+
+  const authRef = doc(firestore, 'config', 'adminAuth');
+  const unsubAuth = onSnapshot(
+    authRef,
+    (snap) => {
+      latest.authHash = snap.exists()
+        ? String(snap.data()?.passwordHash || '').trim()
+        : '';
+      emitIfReady();
+    },
+    () => {
+      // Fall back to config/store.adminPasswordHash if adminAuth doc is unreadable
+    }
   );
 
   const unsubShops = onSnapshot(
@@ -193,6 +217,7 @@ export function subscribeStore(onChange, onError) {
 
   return () => {
     unsubConfig();
+    unsubAuth();
     unsubShops();
     unsubItems();
   };
@@ -211,19 +236,68 @@ export async function verifyAdminPassword(inputPassword, config) {
   return inputHash === defaultHash;
 }
 
-export async function updateConfig(patch) {
+/**
+ * Persists an admin password hash to both `config/adminAuth` and `config/store`
+ * so updates survive store config merges or reloads.
+ */
+export async function saveAdminPasswordHash(passwordHash) {
+  const cleanHash = String(passwordHash || '').trim();
+  if (!cleanHash) {
+    throw new Error('Password hash cannot be empty.');
+  }
+
   if (!isFirebaseConfigured || !firestore) {
     const state = readLocalStore();
-    state.config = { ...state.config, ...patch };
+    state.config = { ...state.config, adminPasswordHash: cleanHash };
+    writeLocalStore(state);
+    return cleanHash;
+  }
+
+  const nowIso = new Date().toISOString();
+  await Promise.all([
+    setDoc(
+      doc(firestore, 'config', 'adminAuth'),
+      { passwordHash: cleanHash, updatedAt: nowIso },
+      { merge: true }
+    ),
+    setDoc(
+      doc(firestore, 'config', 'store'),
+      { adminPasswordHash: cleanHash },
+      { merge: true }
+    ),
+  ]);
+  return cleanHash;
+}
+
+/**
+ * Ensures the initial/preset admin password hash is persisted to the database once.
+ */
+export async function ensureAdminPasswordPersisted(config) {
+  if (config?.adminPasswordHash) return config.adminPasswordHash;
+  const defaultHash = await hashPassword(getDefaultAdminPassword());
+  await saveAdminPasswordHash(defaultHash);
+  return defaultHash;
+}
+
+export async function updateConfig(patch) {
+  const safePatch = { ...patch };
+  // Never let an empty string overwrite an existing persisted password hash
+  if (safePatch.adminPasswordHash === '') {
+    delete safePatch.adminPasswordHash;
+  }
+
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.config = { ...state.config, ...safePatch };
     writeLocalStore(state);
     return state.config;
   }
   const configRef = doc(firestore, 'config', 'store');
   const snap = await getDoc(configRef);
   if (!snap.exists()) {
-    await setDoc(configRef, { ...DEFAULT_CONFIG, ...patch });
+    await setDoc(configRef, { ...DEFAULT_CONFIG, ...safePatch });
   } else {
-    await updateDoc(configRef, patch);
+    await updateDoc(configRef, safePatch);
   }
 }
 
@@ -363,14 +437,24 @@ export async function createSuggestion({ message, senderName = '' }) {
   return { id: ref.id, ...payload };
 }
 
-export function subscribeSuggestions(onChange, onError) {
-  const sortNewest = (list) =>
-    [...list].sort((a, b) =>
+function subscribeSortedCollection(
+  collectionName,
+  onChange,
+  onError,
+  maxItems = null
+) {
+  const sortNewest = (list) => {
+    const sorted = [...list].sort((a, b) =>
       String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
     );
+    return maxItems ? sorted.slice(0, maxItems) : sorted;
+  };
 
   if (!isFirebaseConfigured || !firestore) {
-    const emit = () => onChange(sortNewest(readLocalStore().suggestions));
+    const emit = () => {
+      const store = readLocalStore();
+      onChange(sortNewest(store[collectionName] || []));
+    };
     emit();
 
     const handleStorage = (e) => {
@@ -391,13 +475,17 @@ export function subscribeSuggestions(onChange, onError) {
   }
 
   return onSnapshot(
-    collection(firestore, 'suggestions'),
+    collection(firestore, collectionName),
     (snap) => {
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       onChange(sortNewest(items));
     },
     (err) => onError?.(err)
   );
+}
+
+export function subscribeSuggestions(onChange, onError) {
+  return subscribeSortedCollection('suggestions', onChange, onError);
 }
 
 export async function updateSuggestion(id, patch) {
@@ -420,4 +508,114 @@ export async function deleteSuggestion(id) {
     return;
   }
   await deleteDoc(doc(firestore, 'suggestions', id));
+}
+
+export async function createReview({
+  name = '',
+  rating = 5,
+  comment,
+  itemOrShop = '',
+}) {
+  const cleanComment = String(comment || '').trim().slice(0, 600);
+  if (cleanComment.length < 3) {
+    throw new Error('Please write a short review before submitting.');
+  }
+
+  const parsedRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)));
+  const payload = {
+    name: String(name || '').trim().slice(0, 60) || 'Verified Customer',
+    rating: parsedRating,
+    comment: cleanComment,
+    itemOrShop: String(itemOrShop || '').trim().slice(0, 80),
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    const created = { id: makeLocalId('rev'), ...payload };
+    state.reviews.unshift(created);
+    writeLocalStore(state);
+    return created;
+  }
+
+  const ref = await addDoc(collection(firestore, 'reviews'), payload);
+  return { id: ref.id, ...payload };
+}
+
+export function subscribeReviews(onChange, onError, maxItems = 10) {
+  return subscribeSortedCollection('reviews', onChange, onError, maxItems);
+}
+
+export async function deleteReview(id) {
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.reviews = state.reviews.filter((r) => r.id !== id);
+    writeLocalStore(state);
+    return;
+  }
+  await deleteDoc(doc(firestore, 'reviews', id));
+}
+
+export async function createOrder(orderData) {
+  const createdAt = orderData.createdAt || new Date().toISOString();
+  const payload = {
+    orderCode: String(orderData.orderCode || '').trim(),
+    createdAt,
+    monthKey: orderData.monthKey || getOrderMonthKey(createdAt),
+    customer: {
+      name: String(orderData.customer?.name || '').trim(),
+      phone: String(orderData.customer?.phone || '').trim(),
+      location: String(orderData.customer?.location || '').trim(),
+      address: String(orderData.customer?.address || '').trim(),
+      notes: String(orderData.customer?.notes || '').trim(),
+    },
+    groupedShops: Array.isArray(orderData.groupedShops)
+      ? orderData.groupedShops
+      : [],
+    subtotal: Math.max(0, Math.round(Number(orderData.subtotal) || 0)),
+    deliveryFee: Math.max(0, Math.round(Number(orderData.deliveryFee) || 0)),
+    hasCustomItems: Boolean(orderData.hasCustomItems),
+    deliveryFeeLabel: String(orderData.deliveryFeeLabel || '').trim(),
+    status: ['pending', 'delivered', 'cancelled'].includes(orderData.status)
+      ? orderData.status
+      : 'pending',
+    isManual: Boolean(orderData.isManual),
+  };
+
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    const created = { id: makeLocalId('ord'), ...payload };
+    state.orders.unshift(created);
+    writeLocalStore(state);
+    return created;
+  }
+
+  const ref = await addDoc(collection(firestore, 'orders'), payload);
+  return { id: ref.id, ...payload };
+}
+
+export function subscribeOrders(onChange, onError) {
+  return subscribeSortedCollection('orders', onChange, onError);
+}
+
+export async function updateOrder(orderId, patch) {
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.orders = state.orders.map((o) =>
+      o.id === orderId ? { ...o, ...patch } : o
+    );
+    writeLocalStore(state);
+    return;
+  }
+  await updateDoc(doc(firestore, 'orders', orderId), patch);
+}
+
+export async function deleteOrder(orderId) {
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.orders = state.orders.filter((o) => o.id !== orderId);
+    writeLocalStore(state);
+    return;
+  }
+  await deleteDoc(doc(firestore, 'orders', orderId));
 }

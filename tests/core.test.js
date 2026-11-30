@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  computeMonthlySummary,
+  computeOrderTotals,
+  formatMonthLabel,
+  getOrderMonthKey,
+} from '../src/lib/orderUtils.js';
+import {
   formatItemPrice,
   getItemCartCount,
   makeCartKey,
@@ -265,4 +271,82 @@ test('formatWhatsAppOrderMessage tags direct grocery items without a specific sh
 
   assert.match(msg, /\*Grocery & Essentials\* \(Sourced from open nearby stores\) \[Grocery\]/);
   assert.match(msg, /\[GROCERY\] Amul Milk 1L x2 \(Full cream\) — Price if available on WhatsApp/);
+});
+
+test('orderUtils computes order totals, monthly totals, and excludes cancelled orders', () => {
+  const month = getOrderMonthKey('2026-11-30T18:45:00Z');
+  assert.equal(month, '2026-12'); // 2026-12-01 00:15 IST
+  assert.equal(formatMonthLabel('2026-11'), 'November 2026');
+
+  const sampleOrders = [
+    {
+      monthKey: '2026-11',
+      status: 'delivered',
+      deliveryFee: 25,
+      groupedShops: [
+        {
+          shopName: 'Hot-N-Cheap',
+          items: [
+            { name: 'Chilli Paneer', quantity: 2, price: 100, lineTotal: 200 },
+            { name: 'Naan', quantity: 2, price: 30, lineTotal: 60 },
+          ],
+        },
+      ],
+    },
+    {
+      monthKey: '2026-11',
+      status: 'pending',
+      deliveryFee: 20,
+      groupedShops: [
+        {
+          shopName: 'Grocery & Essentials',
+          items: [{ name: 'Milk', quantity: 1, price: 68, lineTotal: 68 }],
+        },
+      ],
+    },
+    {
+      monthKey: '2026-11',
+      status: 'cancelled',
+      deliveryFee: 30,
+      groupedShops: [
+        {
+          shopName: 'Cake Nation',
+          items: [{ name: 'Cake', quantity: 1, price: 400, lineTotal: 400 }],
+        },
+      ],
+    },
+    {
+      monthKey: '2026-10',
+      status: 'delivered',
+      deliveryFee: 20,
+      groupedShops: [
+        {
+          shopName: 'Hot-N-Cheap',
+          items: [{ name: 'Fried Rice', quantity: 1, price: 90, lineTotal: 90 }],
+        },
+      ],
+    },
+  ];
+
+  assert.deepEqual(computeOrderTotals(sampleOrders[0]), {
+    itemsTotal: 260,
+    deliveryFee: 25,
+    grandTotal: 285,
+    hasUnpricedItems: false,
+    itemCount: 4,
+  });
+
+  assert.deepEqual(computeMonthlySummary(sampleOrders, '2026-11'), {
+    orderCount: 2,
+    itemsTotal: 328,
+    deliveryFeeTotal: 45,
+    totalAmount: 373,
+  });
+
+  assert.deepEqual(computeMonthlySummary(sampleOrders, 'all'), {
+    orderCount: 3,
+    itemsTotal: 418,
+    deliveryFeeTotal: 65,
+    totalAmount: 483,
+  });
 });
