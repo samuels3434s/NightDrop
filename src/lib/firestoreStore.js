@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { firestore, isFirebaseConfigured } from './firebase';
 import { getOrderMonthKey } from './orderUtils';
+import { selectReviews } from './reviewUtils';
 import { normalizeStoreSection, STORE_SECTIONS } from './sectionUtils';
 
 const LOCAL_STORE_KEY = 'nightdrop_local_db_v1';
@@ -444,19 +445,19 @@ function subscribeSortedCollection(
   collectionName,
   onChange,
   onError,
-  maxItems = null
+  transformList = null
 ) {
-  const sortNewest = (list) => {
-    const sorted = [...list].sort((a, b) =>
+  const formatList = (list) => {
+    if (typeof transformList === 'function') return transformList(list);
+    return [...list].sort((a, b) =>
       String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
     );
-    return maxItems ? sorted.slice(0, maxItems) : sorted;
   };
 
   if (!isFirebaseConfigured || !firestore) {
     const emit = () => {
       const store = readLocalStore();
-      onChange(sortNewest(store[collectionName] || []));
+      onChange(formatList(store[collectionName] || []));
     };
     emit();
 
@@ -481,7 +482,7 @@ function subscribeSortedCollection(
     collection(firestore, collectionName),
     (snap) => {
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      onChange(sortNewest(items));
+      onChange(formatList(items));
     },
     (err) => onError?.(err)
   );
@@ -530,6 +531,8 @@ export async function createReview({
     rating: parsedRating,
     comment: cleanComment,
     itemOrShop: String(itemOrShop || '').trim().slice(0, 80),
+    status: 'pending',
+    approvedAt: '',
     createdAt: new Date().toISOString(),
   };
 
@@ -545,8 +548,31 @@ export async function createReview({
   return { id: ref.id, ...payload };
 }
 
-export function subscribeReviews(onChange, onError, maxItems = 10) {
-  return subscribeSortedCollection('reviews', onChange, onError, maxItems);
+export function subscribeReviews(
+  onChange,
+  onError,
+  maxItems = 10,
+  { onlyApproved = true } = {}
+) {
+  return subscribeSortedCollection('reviews', onChange, onError, (list) =>
+    selectReviews(list, { onlyApproved, maxItems })
+  );
+}
+
+export async function approveReview(id) {
+  const patch = {
+    status: 'approved',
+    approvedAt: new Date().toISOString(),
+  };
+  if (!isFirebaseConfigured || !firestore) {
+    const state = readLocalStore();
+    state.reviews = state.reviews.map((r) =>
+      r.id === id ? { ...r, ...patch } : r
+    );
+    writeLocalStore(state);
+    return;
+  }
+  await updateDoc(doc(firestore, 'reviews', id), patch);
 }
 
 export async function deleteReview(id) {

@@ -969,7 +969,9 @@ export default function App() {
                 <div className="rounded-xl bg-emerald-100 border border-emerald-300 p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
                     <Check className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span>Thank you! Your review is now live.</span>
+                    <span>
+                      Thank you! Your review has been sent for approval and will appear once approved.
+                    </span>
                   </div>
                   <button
                     type="button"

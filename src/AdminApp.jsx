@@ -19,6 +19,7 @@ import {
   Receipt,
   Save,
   Settings,
+  Star,
   Store,
   Trash2,
   UtensilsCrossed,
@@ -26,12 +27,14 @@ import {
 import { VegBadge } from './components/VegBadge';
 import { isFirebaseConfigured } from './lib/firebase';
 import {
+  approveReview,
   createMenuItem,
   createOrder,
   createShop,
   DEFAULT_CONFIG,
   deleteMenuItem,
   deleteOrder,
+  deleteReview,
   deleteShop,
   deleteSuggestion,
   ensureAdminPasswordPersisted,
@@ -39,6 +42,7 @@ import {
   hashPassword,
   saveAdminPasswordHash,
   subscribeOrders,
+  subscribeReviews,
   subscribeStore,
   subscribeSuggestions,
   updateConfig,
@@ -147,9 +151,10 @@ export default function AdminApp() {
   const [authError, setAuthError] = useState('');
 
   // Navigation & selection
-  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'orders' | 'suggestions' | 'settings'
+  const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'orders' | 'reviews' | 'suggestions' | 'settings'
   const [selectedShopId, setSelectedShopId] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
+  const [reviews, setReviews] = useState([]);
   const [orders, setOrders] = useState([]);
   const [selectedMonth, setSelectedMonth] = useState(() => getOrderMonthKey());
   const [editingOrderId, setEditingOrderId] = useState(null);
@@ -242,9 +247,16 @@ export default function AdminApp() {
       (list) => setOrders(list),
       (err) => setSyncError(err?.message || 'Failed to load order history.')
     );
+    const unsubReviews = subscribeReviews(
+      (list) => setReviews(list),
+      (err) => setSyncError(err?.message || 'Failed to load reviews.'),
+      null,
+      { onlyApproved: false }
+    );
     return () => {
       unsubSuggestions();
       unsubOrders();
+      unsubReviews();
     };
   }, [unlocked]);
 
@@ -301,6 +313,35 @@ export default function AdminApp() {
     () => store.menuItems.filter((m) => m.shopId === selectedShopId),
     [store.menuItems, selectedShopId]
   );
+
+  const pendingReviews = useMemo(
+    () => reviews.filter((r) => r.status !== 'approved'),
+    [reviews]
+  );
+
+  const approvedReviews = useMemo(
+    () => reviews.filter((r) => r.status === 'approved'),
+    [reviews]
+  );
+
+  const handleApproveReview = async (rev) => {
+    try {
+      await approveReview(rev.id);
+      showToast('Review approved and published to site');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to approve review.');
+    }
+  };
+
+  const handleDeleteReview = async (rev) => {
+    if (!window.confirm('Delete this review?')) return;
+    try {
+      await deleteReview(rev.id);
+      showToast('Review deleted');
+    } catch (err) {
+      setSyncError(err?.message || 'Failed to delete review.');
+    }
+  };
 
   const availableOrderMonths = useMemo(() => {
     const set = new Set([getOrderMonthKey()]);
@@ -1051,6 +1092,24 @@ export default function AdminApp() {
           >
             <Receipt className="w-4 h-4" />
             <span>Order History ({orders.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('reviews')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              activeTab === 'reviews'
+                ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                : 'bg-nd-muted text-nd-text-muted border-nd-border hover:text-nd-text'
+            }`}
+          >
+            <Star className="w-4 h-4" />
+            <span>Reviews ({reviews.length})</span>
+            {pendingReviews.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-nd-accent text-nd-accent-fg">
+                {pendingReviews.length} pending
+              </span>
+            )}
           </button>
 
           <button
@@ -2358,7 +2417,146 @@ export default function AdminApp() {
           </div>
         )}
 
-        {/* Tab 3: Settings */}
+        {/* Tab 4: Customer Reviews Approval */}
+        {activeTab === 'reviews' && (
+          <div className="max-w-3xl space-y-5">
+            {/* Pending Approval Section */}
+            <div className="rounded-2xl bg-nd-muted/70 border border-nd-border p-4 sm:p-5 space-y-4">
+              <div className="border-b border-nd-border pb-3">
+                <h2 className="text-base font-extrabold text-nd-text flex items-center gap-2">
+                  <Star className="w-4 h-4 text-nd-primary" />
+                  Pending Review Approvals ({pendingReviews.length})
+                </h2>
+                <p className="text-xs text-nd-text-muted mt-0.5">
+                  New reviews stay hidden from the public site until you approve them here. Only the latest 10 approved reviews show on the storefront.
+                </p>
+              </div>
+
+              {pendingReviews.length === 0 ? (
+                <p className="text-xs text-nd-text-muted text-center py-6">
+                  No pending reviews waiting for approval right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {pendingReviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-xl bg-white border border-nd-accent p-4 space-y-2.5 shadow-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-nd-text">
+                            {rev.name || 'Verified Customer'}
+                          </span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-nd-accent/40 text-nd-text">
+                            {rev.rating || 5}/5 ★
+                          </span>
+                          {rev.itemOrShop && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-nd-muted text-nd-text-muted border border-nd-border/70">
+                              {rev.itemOrShop}
+                            </span>
+                          )}
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                            Pending
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-nd-text-muted">
+                          {rev.createdAt
+                            ? new Date(rev.createdAt).toLocaleString()
+                            : ''}
+                        </span>
+                      </div>
+
+                      <p className="text-sm text-nd-text whitespace-pre-wrap leading-relaxed">
+                        {rev.comment}
+                      </p>
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-nd-border/60">
+                        <button
+                          type="button"
+                          onClick={() => handleApproveReview(rev)}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer transition"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Approve &amp; Publish</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReview(rev)}
+                          className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-lg text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Reject / Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Approved Reviews Section */}
+            <div className="rounded-2xl bg-nd-muted/50 border border-nd-border p-4 sm:p-5 space-y-4">
+              <div className="border-b border-nd-border pb-3">
+                <h2 className="text-sm font-extrabold text-nd-text">
+                  Approved Reviews ({approvedReviews.length})
+                </h2>
+                <p className="text-xs text-nd-text-muted mt-0.5">
+                  The 10 most recently approved reviews are displayed on the website.
+                </p>
+              </div>
+
+              {approvedReviews.length === 0 ? (
+                <p className="text-xs text-nd-text-muted text-center py-6">
+                  No approved reviews published yet.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {approvedReviews.map((rev, idx) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-xl bg-white border border-nd-border p-3.5 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-extrabold text-nd-text">
+                            {rev.name || 'Verified Customer'}
+                          </span>
+                          <span className="text-[11px] font-bold text-nd-primary">
+                            {rev.rating || 5}/5 ★
+                          </span>
+                          {rev.itemOrShop && (
+                            <span className="text-[11px] text-nd-text-muted">
+                              · {rev.itemOrShop}
+                            </span>
+                          )}
+                          {idx < 10 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              Live on site
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReview(rev)}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg text-nd-text-muted hover:text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                      <p className="text-xs sm:text-sm text-nd-text whitespace-pre-wrap">
+                        {rev.comment}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 5: Settings */}
         {activeTab === 'settings' && (
           <form
             onSubmit={handleSaveSettings}

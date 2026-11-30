@@ -13,6 +13,7 @@ import {
   parseCartKey,
   parsePriceInput,
 } from '../src/lib/priceUtils.js';
+import { selectReviews } from '../src/lib/reviewUtils.js';
 import {
   getShopSection,
   normalizeStoreSection,
@@ -390,4 +391,27 @@ test('getEffectiveShopStatus supports per-shop auto turnoff schedule', () => {
     getEffectiveShopStatus({ ...scheduledShop, isActive: false }, globalOpen, at9pmIst).isOpen,
     false
   );
+});
+
+test('selectReviews hides pending reviews publicly and limits approved reviews to latest 10', () => {
+  const sample = [
+    { id: 'pending-1', status: 'pending', createdAt: '2026-11-30T22:55:00Z' },
+    { id: 'legacy-1', createdAt: '2026-11-30T22:50:00Z' },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      id: `app-${i}`,
+      status: 'approved',
+      createdAt: `2026-11-${String(10 + i).padStart(2, '0')}T10:00:00Z`,
+      approvedAt: `2026-11-${String(10 + i).padStart(2, '0')}T12:00:00Z`,
+    })),
+  ];
+
+  const publicList = selectReviews(sample, { onlyApproved: true, maxItems: 10 });
+  assert.equal(publicList.length, 10);
+  assert.equal(publicList[0].id, 'app-11');
+  assert.equal(publicList[9].id, 'app-2');
+  assert.ok(publicList.every((r) => r.status === 'approved'));
+
+  const adminList = selectReviews(sample, { onlyApproved: false });
+  assert.equal(adminList.length, 14);
+  assert.equal(adminList[0].id, 'pending-1');
 });
