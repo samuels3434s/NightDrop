@@ -1297,22 +1297,7 @@ export default function App() {
                             ? 'section'
                             : 'sections'}
                         </span>
-                        {shopStatus.scheduleLabel && (
-                          <>
-                            <span>·</span>
-                            <span className="inline-flex items-center gap-1 font-semibold text-nd-primary">
-                              <Clock className="w-3 h-3" />
-                              {shopStatus.scheduleLabel}
-                            </span>
-                          </>
-                        )}
                       </div>
-
-                      {shopStatus.autoClosed && (
-                        <p className="text-xs font-semibold text-rose-800 bg-rose-100 border border-rose-300 rounded-xl px-3 py-2">
-                          {shopStatus.reason}
-                        </p>
-                      )}
 
                       {activeShop.description && (
                         <p className="text-xs sm:text-sm text-nd-text-muted pt-1">
@@ -2157,15 +2142,6 @@ export default function App() {
                               </span>
                               <span>·</span>
                               <span>{shop.category}</span>
-                              {shopStatus.scheduleLabel && (
-                                <>
-                                  <span>·</span>
-                                  <span className="inline-flex items-center gap-1 font-semibold text-nd-primary">
-                                    <Clock className="w-3 h-3" />
-                                    {shopStatus.scheduleLabel}
-                                  </span>
-                                </>
-                              )}
                             </div>
 
                             {shop.description && (

@@ -381,7 +381,8 @@ test('getEffectiveShopStatus supports per-shop auto turnoff schedule', () => {
   );
   assert.equal(autoClosed.isOpen, false);
   assert.equal(autoClosed.autoClosed, true);
-  assert.equal(autoClosed.badgeText, 'Closed (Auto-Off)');
+  assert.equal(autoClosed.badgeText, 'Deliveries Off');
+  assert.equal(autoClosed.shortBadge, 'Shop Off');
 
   assert.equal(
     getEffectiveShopStatus(scheduledShop, globalPaused, at9pmIst).isOpen,

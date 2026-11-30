@@ -125,10 +125,10 @@ export function getEffectiveShopStatus(
       return {
         isOpen: false,
         autoClosed: true,
-        badgeText: 'Closed (Auto-Off)',
-        shortBadge: 'Auto-Off',
-        scheduleLabel: `${formatTime12h(start)} – ${formatTime12h(end)}`,
-        reason: `${shop.name} automatically accepts orders from ${formatTime12h(start)} to ${formatTime12h(end)} IST.`,
+        badgeText: 'Deliveries Off',
+        shortBadge: 'Shop Off',
+        adminScheduleText: `Auto-closed (open ${formatTime12h(start)} – ${formatTime12h(end)} IST)`,
+        reason: `${shop.name} is currently turned off.`,
       };
     }
     return {
@@ -136,8 +136,8 @@ export function getEffectiveShopStatus(
       autoClosed: false,
       badgeText: 'Accepting Orders',
       shortBadge: 'Open',
-      scheduleLabel: `Auto-off ${formatTime12h(end)}`,
-      reason: `Open until ${formatTime12h(end)} IST`,
+      adminScheduleText: `Open until ${formatTime12h(end)} IST`,
+      reason: 'Accepting orders now',
     };
   }
 

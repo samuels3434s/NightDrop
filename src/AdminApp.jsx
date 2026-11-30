@@ -1421,7 +1421,14 @@ export default function AdminApp() {
                         </h2>
                         <p className="text-xs text-nd-text-muted">
                           {selectedShop.location} ·{' '}
-                          {getEffectiveShopStatus(selectedShop, deliveryStatus, now).reason}
+                          {(() => {
+                            const s = getEffectiveShopStatus(
+                              selectedShop,
+                              deliveryStatus,
+                              now
+                            );
+                            return s.adminScheduleText || s.reason;
+                          })()}
                         </p>
                       </div>
                       <button
