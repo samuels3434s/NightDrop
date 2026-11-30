@@ -6,6 +6,7 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  ShoppingBasket,
   Sparkles,
   Trash2,
   X,
@@ -117,6 +118,32 @@ export function CartPanel({
     for (const custom of customItems) {
       if (!custom || !custom.quantity || custom.quantity <= 0) continue;
       count += custom.quantity;
+
+      // Direct Grocery list item (no specific shop)
+      if (custom.isGrocery && !custom.shopId) {
+        const groupKey = 'grocery:list';
+        cCount += custom.quantity;
+        if (!groups.has(groupKey)) {
+          groups.set(groupKey, {
+            shopId: groupKey,
+            shopName: 'Grocery & Essentials',
+            shopLocation: 'Sourced from open nearby stores',
+            isGrocery: true,
+            isCustomShop: false,
+            items: [],
+          });
+        }
+        groups.get(groupKey).items.push({
+          isCustom: true,
+          isGrocery: true,
+          cartKey: custom.id,
+          name: custom.name,
+          note: custom.note || '',
+          quantity: custom.quantity,
+          lineTotal: 0,
+        });
+        continue;
+      }
 
       // Unlisted / custom shop order (e.g. "Punjab Daawat")
       if (!custom.shopId) {
@@ -315,7 +342,7 @@ export function CartPanel({
             </div>
             <p className="text-sm font-bold text-nd-text">Your cart is empty</p>
             <p className="text-xs text-nd-text-muted max-w-[240px] mx-auto">
-              Open any shop across Gokalpur to Mastana Chowk, pick menu or custom items, then confirm & pay on WhatsApp.
+              Open any food shop or switch to Grocery to add items, then confirm &amp; pay on WhatsApp.
             </p>
           </div>
         ) : (
@@ -361,11 +388,15 @@ export function CartPanel({
                         {group.shopLocation}
                       </p>
                     </div>
-                    {group.isCustomShop && (
+                    {group.isGrocery ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-nd-primary text-nd-primary-fg shrink-0">
+                        Grocery
+                      </span>
+                    ) : group.isCustomShop ? (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-nd-accent/45 text-nd-text shrink-0">
                         Custom Shop
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="space-y-2">
                     {group.items.map((item) => (
@@ -374,7 +405,12 @@ export function CartPanel({
                         className="flex items-center justify-between gap-2 text-sm"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          {item.isCustom ? (
+                          {item.isGrocery ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-nd-primary/15 text-nd-primary shrink-0">
+                              <ShoppingBasket className="w-2.5 h-2.5" />
+                              Grocery
+                            </span>
+                          ) : item.isCustom ? (
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-nd-accent text-nd-accent-fg shrink-0">
                               <Sparkles className="w-2.5 h-2.5" />
                               Custom

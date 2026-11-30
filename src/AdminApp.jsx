@@ -16,7 +16,6 @@ import {
   Power,
   Save,
   Settings,
-  ShoppingBasket,
   Store,
   Trash2,
   UtensilsCrossed,
@@ -45,11 +44,6 @@ import {
   getItemVariants,
   parsePriceInput,
 } from './lib/priceUtils';
-import {
-  getShopSection,
-  normalizeStoreSection,
-  STORE_SECTIONS,
-} from './lib/sectionUtils';
 import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import { normalizeWhatsAppNumber } from './lib/whatsapp';
 
@@ -60,7 +54,6 @@ const LAST_VEG_KEY = 'nightdrop_admin_last_veg_v1';
 const EMPTY_SHOP_FORM = {
   name: '',
   location: '',
-  shopType: 'food',
   category: 'Food & Snacks',
   description: '',
   isActive: true,
@@ -114,17 +107,6 @@ const DEFAULT_SECTIONS = [
   'Desserts',
 ];
 
-const GROCERY_DEFAULT_SECTIONS = [
-  'Dairy & Bread',
-  'Snacks & Biscuits',
-  'Cold Drinks & Juices',
-  'Instant Food',
-  'Staples & Grains',
-  'Fruits & Veggies',
-  'Personal Care',
-  'Household',
-];
-
 export default function AdminApp() {
   const [store, setStore] = useState({
     config: DEFAULT_CONFIG,
@@ -144,7 +126,6 @@ export default function AdminApp() {
 
   // Navigation & selection
   const [activeTab, setActiveTab] = useState('shops'); // 'shops' | 'suggestions' | 'settings'
-  const [shopSectionFilter, setShopSectionFilter] = useState('all'); // 'all' | 'food' | 'grocery'
   const [selectedShopId, setSelectedShopId] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
 
@@ -324,24 +305,17 @@ export default function AdminApp() {
     if (!shopForm.name.trim() || !shopForm.location.trim()) return;
     setSaving(true);
     try {
-      const normalizedType = normalizeStoreSection(shopForm.shopType);
       if (editingShopId) {
         await updateShop(editingShopId, {
           name: shopForm.name.trim(),
           location: shopForm.location.trim(),
-          shopType: normalizedType,
-          category:
-            shopForm.category.trim() ||
-            STORE_SECTIONS[normalizedType].defaultCategory,
+          category: shopForm.category.trim() || 'Food & Snacks',
           description: shopForm.description.trim(),
           isActive: shopForm.isActive,
         });
         showToast('Shop updated');
       } else {
-        const created = await createShop({
-          ...shopForm,
-          shopType: normalizedType,
-        });
+        const created = await createShop(shopForm);
         setSelectedShopId(created.id);
         showToast('Shop added');
       }
@@ -842,60 +816,6 @@ export default function AdminApp() {
                   <p className="text-xs font-extrabold text-nd-primary">
                     {editingShopId ? 'Edit Shop' : 'New Shop'}
                   </p>
-                  <div className="space-y-1">
-                    <span className="block text-[11px] font-semibold text-nd-text-muted">
-                      Storefront Section
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        {
-                          id: 'food',
-                          label: 'Food',
-                          icon: UtensilsCrossed,
-                        },
-                        {
-                          id: 'grocery',
-                          label: 'Grocery',
-                          icon: ShoppingBasket,
-                        },
-                      ].map((sec) => {
-                        const Icon = sec.icon;
-                        const active =
-                          normalizeStoreSection(shopForm.shopType) === sec.id;
-                        return (
-                          <button
-                            key={sec.id}
-                            type="button"
-                            onClick={() => {
-                              const prevType = normalizeStoreSection(
-                                shopForm.shopType
-                              );
-                              const prevDefault =
-                                STORE_SECTIONS[prevType].defaultCategory;
-                              const nextCategory =
-                                !shopForm.category.trim() ||
-                                shopForm.category.trim() === prevDefault
-                                  ? STORE_SECTIONS[sec.id].defaultCategory
-                                  : shopForm.category;
-                              setShopForm({
-                                ...shopForm,
-                                shopType: sec.id,
-                                category: nextCategory,
-                              });
-                            }}
-                            className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-bold transition cursor-pointer ${
-                              active
-                                ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
-                                : 'bg-white text-nd-text-muted border-nd-border hover:text-nd-text'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            <span>{sec.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
                   <input
                     type="text"
                     value={shopForm.name}
@@ -967,52 +887,15 @@ export default function AdminApp() {
                 </form>
               )}
 
-              {/* Shop Section Filter & Shop List */}
-              {store.shops.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  {[
-                    { id: 'all', label: `All (${store.shops.length})` },
-                    {
-                      id: 'food',
-                      label: `Food (${store.shops.filter((s) => getShopSection(s) === 'food').length})`,
-                    },
-                    {
-                      id: 'grocery',
-                      label: `Grocery (${store.shops.filter((s) => getShopSection(s) === 'grocery').length})`,
-                    },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setShopSectionFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                        shopSectionFilter === tab.id
-                          ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
-                          : 'bg-nd-surface text-nd-text-muted border-nd-border hover:text-nd-text'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               {/* Shop List */}
               {store.shops.length === 0 ? (
                 <p className="text-xs text-nd-text-muted text-center py-6">
-                  No shops added yet. Click <strong>+ Add Shop</strong> to add your first restaurant or grocery store.
+                  No shops added yet. Click <strong>+ Add Shop</strong> to add your first restaurant.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {store.shops
-                    .filter(
-                      (s) =>
-                        shopSectionFilter === 'all' ||
-                        getShopSection(s) === shopSectionFilter
-                    )
-                    .map((shop) => {
+                  {store.shops.map((shop) => {
                     const isSelected = shop.id === selectedShopId;
-                    const shopSec = getShopSection(shop);
                     const count = store.menuItems.filter(
                       (m) => m.shopId === shop.id
                     ).length;
@@ -1029,20 +912,9 @@ export default function AdminApp() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <p className="font-bold text-sm text-nd-text truncate">
-                                {shop.name}
-                              </p>
-                              <span
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                  shopSec === 'grocery'
-                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                    : 'bg-nd-accent/30 text-nd-text border-nd-accent'
-                                }`}
-                              >
-                                {shopSec === 'grocery' ? 'Grocery' : 'Food'}
-                              </span>
-                            </div>
+                            <p className="font-bold text-sm text-nd-text truncate">
+                              {shop.name}
+                            </p>
                             <p className="text-[11px] text-nd-text-muted flex items-center gap-1 truncate">
                               <MapPin className="w-3 h-3 text-nd-primary shrink-0" />
                               {shop.location} · {count} items
@@ -1074,7 +946,6 @@ export default function AdminApp() {
                               setShopForm({
                                 name: shop.name,
                                 location: shop.location,
-                                shopType: getShopSection(shop),
                                 category: shop.category || '',
                                 description: shop.description || '',
                                 isActive: shop.isActive,
@@ -1228,9 +1099,7 @@ export default function AdminApp() {
                               ...selectedShopItems
                                 .map((m) => m.category)
                                 .filter(Boolean),
-                              ...(getShopSection(selectedShop) === 'grocery'
-                                ? GROCERY_DEFAULT_SECTIONS
-                                : DEFAULT_SECTIONS),
+                              ...DEFAULT_SECTIONS,
                             ])
                           ).map((sec) => (
                             <button

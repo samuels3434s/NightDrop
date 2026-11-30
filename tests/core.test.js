@@ -229,3 +229,40 @@ test('section helpers normalize store sections and default legacy shops to food'
   assert.equal(getShopSection({ name: 'Hot-N-Cheap' }), 'food');
   assert.equal(getShopSection({ name: 'Dairy Mart', shopType: 'grocery' }), 'grocery');
 });
+
+test('formatWhatsAppOrderMessage tags direct grocery items without a specific shop', () => {
+  const msg = formatWhatsAppOrderMessage({
+    brandName: 'NightDrop',
+    orderCode: 'ND-G4K2',
+    customer: {
+      name: 'Neha',
+      phone: '9876543210',
+      location: 'Gokalpur',
+      address: 'Hostel 2, Room 108',
+      notes: '',
+    },
+    groupedShops: [
+      {
+        shopId: 'grocery:list',
+        shopName: 'Grocery & Essentials',
+        shopLocation: 'Sourced from open nearby stores',
+        isGrocery: true,
+        items: [
+          {
+            isCustom: true,
+            isGrocery: true,
+            name: 'Amul Milk 1L',
+            note: 'Full cream',
+            quantity: 2,
+          },
+        ],
+      },
+    ],
+    subtotal: 0,
+    hasCustomItems: true,
+    deliveryFeeLabel: 'As low as ₹20',
+  });
+
+  assert.match(msg, /\*Grocery & Essentials\* \(Sourced from open nearby stores\) \[Grocery\]/);
+  assert.match(msg, /\[GROCERY\] Amul Milk 1L x2 \(Full cream\) — Price if available on WhatsApp/);
+});

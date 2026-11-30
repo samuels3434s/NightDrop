@@ -42,10 +42,20 @@ export function formatWhatsAppOrderMessage({
 
   let detectedCustom = hasCustomItems;
   for (const group of groupedShops) {
-    const customTag = group.isCustomShop ? ' [Custom Shop]' : '';
-    lines.push(`*${group.shopName}* (${group.shopLocation})${customTag}`);
+    const tag = group.isGrocery
+      ? ' [Grocery]'
+      : group.isCustomShop
+      ? ' [Custom Shop]'
+      : '';
+    lines.push(`*${group.shopName}* (${group.shopLocation})${tag}`);
     for (const item of group.items) {
-      if (item.isCustom) {
+      if (item.isGrocery) {
+        detectedCustom = true;
+        const notePart = item.note ? ` (${item.note})` : '';
+        lines.push(
+          `• [GROCERY] ${item.name} x${item.quantity}${notePart} — Price if available on WhatsApp`
+        );
+      } else if (item.isCustom) {
         detectedCustom = true;
         const notePart = item.note ? ` (${item.note})` : '';
         lines.push(

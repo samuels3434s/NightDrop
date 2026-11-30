@@ -115,13 +115,19 @@ export default function App() {
   const [customNote, setCustomNote] = useState('');
   const [customAddedFlash, setCustomAddedFlash] = useState(false);
 
-  // Custom order from ANY unlisted shop (Home Page)
+  // Custom order from ANY unlisted shop (Home Page - Food)
   const [anyShopName, setAnyShopName] = useState('');
   const [anyShopLocation, setAnyShopLocation] = useState('');
   const [anyItemName, setAnyItemName] = useState('');
   const [anyQty, setAnyQty] = useState(1);
   const [anyNote, setAnyNote] = useState('');
   const [anyAddedFlash, setAnyAddedFlash] = useState(false);
+
+  // Direct Grocery List form state (no specific shop needed)
+  const [groceryItemName, setGroceryItemName] = useState('');
+  const [groceryQty, setGroceryQty] = useState(1);
+  const [groceryNote, setGroceryNote] = useState('');
+  const [groceryAddedFlash, setGroceryAddedFlash] = useState(false);
 
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -443,8 +449,13 @@ export default function App() {
     return customItems.filter((c) => c.shopId === activeShop.id);
   }, [activeShop, customItems]);
 
+  const groceryCustomItems = useMemo(
+    () => customItems.filter((c) => Boolean(c.isGrocery)),
+    [customItems]
+  );
+
   const unlistedCustomItems = useMemo(
-    () => customItems.filter((c) => !c.shopId),
+    () => customItems.filter((c) => !c.shopId && !c.isGrocery),
     [customItems]
   );
 
@@ -475,7 +486,7 @@ export default function App() {
       if (!custom || !custom.quantity || custom.quantity <= 0) continue;
       totalItems += custom.quantity;
       if (!custom.shopId) {
-        if (store.config.allowCustomShopOrders !== false) {
+        if (custom.isGrocery || store.config.allowCustomShopOrders !== false) {
           customCount += custom.quantity;
         }
         continue;
@@ -494,6 +505,36 @@ export default function App() {
     store.shops,
     store.config.allowCustomShopOrders,
   ]);
+
+  const handleAddGroceryItem = (e) => {
+    e.preventDefault();
+    if (!deliveryStatus.isOpen) return;
+    const cleanItem = groceryItemName.trim();
+    if (cleanItem.length < 2) return;
+
+    const newEntry = {
+      id: `groc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      shopId: null,
+      isGrocery: true,
+      customShopName: 'Grocery & Essentials',
+      customShopLocation: 'Sourced from open nearby stores',
+      name: cleanItem,
+      quantity: Math.max(1, Math.min(50, Math.round(Number(groceryQty) || 1))),
+      note: groceryNote.trim(),
+    };
+
+    setCustomItems((prev) => {
+      const next = [...prev, newEntry];
+      saveCustomCart(next);
+      return next;
+    });
+
+    setGroceryItemName('');
+    setGroceryQty(1);
+    setGroceryNote('');
+    setGroceryAddedFlash(true);
+    setTimeout(() => setGroceryAddedFlash(false), 2000);
+  };
 
   const handleAddAnyShopCustomItem = (e) => {
     e.preventDefault();
@@ -716,13 +757,11 @@ export default function App() {
                   id: 'food',
                   label: 'Food',
                   icon: UtensilsCrossed,
-                  count: sectionShopCounts.food,
                 },
                 {
                   id: 'grocery',
                   label: 'Grocery',
                   icon: ShoppingBasket,
-                  count: sectionShopCounts.grocery,
                 },
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -742,17 +781,6 @@ export default function App() {
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span>{tab.label}</span>
-                    {tab.count > 0 && (
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                          isActive
-                            ? 'bg-white/20 text-nd-primary-fg'
-                            : 'bg-nd-surface text-nd-text-muted border border-nd-border/80'
-                        }`}
-                      >
-                        {tab.count}
-                      </span>
-                    )}
                   </button>
                 );
               })}
@@ -760,7 +788,7 @@ export default function App() {
 
             <p className="hidden md:block text-xs font-medium text-nd-text-muted">
               {storeSection === 'grocery'
-                ? 'Fresh groceries, dairy, snacks & daily essentials'
+                ? 'Add any grocery items — delivered if available nearby'
                 : 'Hot food, rolls, momos, dosa & late-night cravings'}
             </p>
           </div>
@@ -1526,8 +1554,237 @@ export default function App() {
                   </div>
                 );
               })()
+            ) : storeSection === 'grocery' ? (
+              /* ==================== DIRECT GROCERY ORDERING (NO SPECIFIC SHOP) ==================== */
+              <div className="space-y-5">
+                {/* Grocery Hero & Ordering Card */}
+                <section className="rounded-2xl bg-nd-muted border border-nd-border p-4 sm:p-6 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-nd-primary text-nd-primary-fg flex items-center justify-center shrink-0 shadow-sm">
+                      <ShoppingBasket className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg sm:text-xl font-extrabold text-nd-text">
+                          Grocery &amp; Daily Essentials
+                        </h2>
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-nd-accent text-nd-accent-fg">
+                          No specific shop needed
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-nd-text-muted leading-relaxed">
+                        Just add the grocery items you want and place your order. We check nearby open stores, confirm availability &amp; prices on WhatsApp, and deliver what&apos;s available.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick-Fill Common Essentials */}
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-nd-text-muted">
+                      Quick fill common items:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        'Amul Milk 1L',
+                        'Brown Bread',
+                        'Eggs (6 pcs)',
+                        'Curd / Dahi',
+                        'Cold Drink',
+                        'Chips / Biscuits',
+                        'Maggi Pack',
+                        'Water Bottle',
+                      ].map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          disabled={!deliveryStatus.isOpen}
+                          onClick={() => setGroceryItemName(suggestion)}
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-white border border-nd-border text-nd-text hover:border-nd-primary hover:text-nd-primary disabled:opacity-50 transition cursor-pointer"
+                        >
+                          + {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleAddGroceryItem} className="space-y-3 pt-1">
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        value={groceryItemName}
+                        onChange={(e) => setGroceryItemName(e.target.value)}
+                        disabled={!deliveryStatus.isOpen}
+                        placeholder="Item name * (e.g. Amul Gold Milk 1L, Eggs 12 pcs, Soap)"
+                        className="flex-1 rounded-xl bg-white border border-nd-border px-3.5 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                        required
+                      />
+                      <div className="flex items-center justify-between sm:justify-start gap-2 rounded-xl bg-white border border-nd-border px-2.5 py-1.5">
+                        <span className="text-xs font-semibold text-nd-text-muted pl-1">
+                          Qty:
+                        </span>
+                        <div className="flex items-center">
+                          <button
+                            type="button"
+                            disabled={!deliveryStatus.isOpen}
+                            onClick={() =>
+                              setGroceryQty((q) => Math.max(1, q - 1))
+                            }
+                            className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="px-2 text-xs font-bold tabular-nums">
+                            {groceryQty}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!deliveryStatus.isOpen}
+                            onClick={() =>
+                              setGroceryQty((q) => Math.min(50, q + 1))
+                            }
+                            className="p-1.5 text-nd-text-muted hover:text-nd-primary disabled:opacity-50 cursor-pointer"
+                            aria-label="Increase quantity"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={groceryNote}
+                      onChange={(e) => setGroceryNote(e.target.value)}
+                      disabled={!deliveryStatus.isOpen}
+                      placeholder="Optional brand, size, or substitute note (e.g. Full cream or Mother Dairy ok)"
+                      className="w-full rounded-xl bg-white border border-nd-border px-3.5 py-2 text-xs sm:text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        disabled={
+                          !deliveryStatus.isOpen ||
+                          groceryItemName.trim().length < 2
+                        }
+                        className="inline-flex items-center gap-2 rounded-xl bg-nd-primary hover:bg-nd-primary-hover disabled:opacity-45 disabled:cursor-not-allowed text-nd-primary-fg font-bold px-4 py-2.5 text-xs sm:text-sm transition cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>
+                          {deliveryStatus.isOpen
+                            ? 'Add to Grocery Order'
+                            : 'Deliveries Currently Paused'}
+                        </span>
+                      </button>
+
+                      {groceryAddedFlash && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-nd-primary">
+                          <Check className="w-4 h-4" />
+                          Added to cart!
+                        </span>
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="rounded-xl bg-white border border-nd-border p-3 text-[11px] text-nd-text-muted space-y-1">
+                    <p className="font-bold text-nd-text">
+                      How Grocery Orders Work:
+                    </p>
+                    <p>
+                      • Add all the items you need and submit your order on WhatsApp.
+                    </p>
+                    <p>
+                      • We check availability at open stores nearby, confirm available items &amp; total price with you on WhatsApp, and deliver them to your doorstep.
+                    </p>
+                  </div>
+                </section>
+
+                {/* Added Grocery List */}
+                <section className="rounded-2xl bg-white border border-nd-border p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm sm:text-base font-extrabold text-nd-text">
+                      Your Grocery Items ({groceryCustomItems.reduce((s, c) => s + (c.quantity || 0), 0)})
+                    </h3>
+                    {groceryCustomItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileCartOpen(true)}
+                        className="lg:hidden text-xs font-bold text-nd-primary hover:underline cursor-pointer"
+                      >
+                        Go to Checkout →
+                      </button>
+                    )}
+                  </div>
+
+                  {groceryCustomItems.length === 0 ? (
+                    <div className="rounded-xl bg-nd-muted/55 border border-dashed border-nd-border p-6 text-center space-y-1">
+                      <p className="text-xs font-bold text-nd-text">
+                        Your grocery list is empty
+                      </p>
+                      <p className="text-[11px] text-nd-text-muted">
+                        Add items above (milk, bread, snacks, toiletries, etc.) to place an order.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {groceryCustomItems.map((c) => (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between gap-3 rounded-xl bg-nd-muted/45 border border-nd-border px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-nd-text truncate">
+                              {c.name}
+                            </p>
+                            <p className="text-[11px] text-nd-text-muted truncate">
+                              {c.note || 'Delivered if available · Price confirmed on WhatsApp'}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center bg-nd-primary text-nd-primary-fg rounded-lg font-bold">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateCustomQty(c.id, c.quantity - 1)
+                                }
+                                className="p-1.5 hover:bg-black/10 rounded-l-lg cursor-pointer"
+                                aria-label={`Decrease ${c.name}`}
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="px-2 text-xs tabular-nums">
+                                {c.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateCustomQty(c.id, c.quantity + 1)
+                                }
+                                className="p-1.5 hover:bg-black/10 rounded-r-lg cursor-pointer"
+                                aria-label={`Increase ${c.name}`}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCustomQty(c.id, 0)}
+                              className="p-1.5 rounded-lg text-nd-text-muted hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                              aria-label={`Remove ${c.name}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
             ) : (
-              /* ==================== HOME PAGE: SHOPS DIRECTORY ==================== */
+              /* ==================== HOME PAGE: FOOD SHOPS DIRECTORY ==================== */
               <>
                 <div className="rounded-2xl bg-nd-muted border border-nd-border p-3.5 space-y-2">
                   <div className="flex flex-col sm:flex-row gap-2.5">
@@ -1537,11 +1794,7 @@ export default function App() {
                         type="text"
                         value={homeSearch}
                         onChange={(e) => setHomeSearch(e.target.value)}
-                        placeholder={
-                          storeSection === 'grocery'
-                            ? 'Search grocery stores, milk, bread, snacks, essentials...'
-                            : 'Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)'
-                        }
+                        placeholder="Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)"
                         className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
                       />
                     </div>
@@ -1551,39 +1804,25 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-nd-accent hover:bg-nd-accent-hover text-nd-accent-fg font-bold px-3.5 py-2.5 text-xs whitespace-nowrap transition"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-nd-primary" />
-                        <span>
-                          {storeSection === 'grocery'
-                            ? 'Order Any Grocery'
-                            : 'Order from Any Shop'}
-                        </span>
+                        <span>Order from Any Shop</span>
                       </a>
                     )}
                   </div>
                   <p className="text-[11px] text-nd-text-muted px-0.5">
-                    {storeSection === 'grocery'
-                      ? 'Tap any grocery store to open its items, or use Custom Order below for any local kirana/mart between Gokalpur & Mastana Chowk.'
-                      : 'Tap any shop to open its full menu, or use Custom Order below for any shop between Gokalpur & Mastana Chowk.'}
+                    Tap any shop to open its full menu, or use Custom Order below for any shop between Gokalpur &amp; Mastana Chowk.
                   </p>
                 </div>
 
-                {sectionShopCounts[storeSection] === 0 ? (
-                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-10 sm:p-12 text-center space-y-3">
+                {sectionShopCounts.food === 0 ? (
+                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-12 text-center space-y-3">
                     <div className="w-12 h-12 mx-auto rounded-2xl bg-nd-accent/35 border border-nd-accent flex items-center justify-center text-nd-primary">
-                      {storeSection === 'grocery' ? (
-                        <ShoppingBasket className="w-6 h-6" />
-                      ) : (
-                        <Store className="w-6 h-6" />
-                      )}
+                      <Store className="w-6 h-6" />
                     </div>
                     <h2 className="text-base font-bold text-nd-text">
-                      {storeSection === 'grocery'
-                        ? 'No grocery stores listed yet'
-                        : 'No food shops listed yet'}
+                      No shops listed yet
                     </h2>
                     <p className="text-xs text-nd-text-muted max-w-sm mx-auto">
-                      {storeSection === 'grocery'
-                        ? 'Grocery stores between Gokalpur and Mastana Chowk will appear here soon. Meanwhile, use Custom Order below to get milk, snacks, or daily essentials from any nearby kirana store!'
-                        : 'Food shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.'}
+                      Shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.
                     </p>
                   </div>
                 ) : homeShopCards.length === 0 ? (
@@ -1707,20 +1946,10 @@ export default function App() {
                       </div>
                       <div className="space-y-1">
                         <h2 className="text-base sm:text-lg font-extrabold text-nd-text">
-                          {storeSection === 'grocery'
-                            ? 'Custom Grocery — Order from Any Kirana / Mart'
-                            : 'Custom Order — Order from Any Shop'}
+                          Custom Order — Order from Any Shop
                         </h2>
                         <p className="text-xs text-nd-text-muted leading-relaxed">
-                          {storeSection === 'grocery' ? (
-                            <>
-                              Need milk, bread, snacks, cold drinks, or daily essentials from a store not listed above (for example, <strong>Mother Dairy or a nearby kirana</strong>)? Enter the store &amp; item below — we verify availability, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
-                            </>
-                          ) : (
-                            <>
-                              Want something from a restaurant or shop not listed above (for example, <strong>Aloo Paratha from Punjab Daawat</strong>)? Enter the shop &amp; item below — we verify the shop &amp; item, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
-                            </>
-                          )}
+                          Want something from a restaurant or shop not listed above (for example, <strong>Aloo Paratha from Punjab Daawat</strong>)? Enter the shop &amp; item below — we verify the shop &amp; item, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
                         </p>
                       </div>
                     </div>
@@ -1747,11 +1976,7 @@ export default function App() {
                           value={anyShopName}
                           onChange={(e) => setAnyShopName(e.target.value)}
                           disabled={!deliveryStatus.isOpen}
-                          placeholder={
-                            storeSection === 'grocery'
-                              ? 'Store Name * (e.g. Gupta Kirana, Dairy Booth)'
-                              : 'Shop Name * (e.g. Punjab Daawat)'
-                          }
+                          placeholder="Shop Name * (e.g. Punjab Daawat)"
                           className="rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
                           required
                         />
@@ -1771,11 +1996,7 @@ export default function App() {
                           value={anyItemName}
                           onChange={(e) => setAnyItemName(e.target.value)}
                           disabled={!deliveryStatus.isOpen}
-                          placeholder={
-                            storeSection === 'grocery'
-                              ? 'Item Name * (e.g. Amul Milk 1L, Brown Bread, Eggs)'
-                              : 'Item Name * (e.g. Aloo Paratha, Cold Coffee)'
-                          }
+                          placeholder="Item Name * (e.g. Aloo Paratha, Cold Coffee)"
                           className="flex-1 rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
                           required
                         />
