@@ -8,6 +8,10 @@ import {
   parsePriceInput,
 } from '../src/lib/priceUtils.js';
 import {
+  getShopSection,
+  normalizeStoreSection,
+} from '../src/lib/sectionUtils.js';
+import {
   getEffectiveDeliveryStatus,
   isWithinScheduleWindow,
 } from '../src/lib/timeUtils.js';
@@ -213,4 +217,15 @@ test('formatWhatsAppOrderMessage tags custom unlisted shops', () => {
 
   assert.match(msg, /\*Punjab Daawat\* \(Mastana Chowk\) \[Custom Shop\]/);
   assert.match(msg, /\[CUSTOM\] Aloo Paratha x2 \(With curd\)/);
+});
+
+test('section helpers normalize store sections and default legacy shops to food', () => {
+  assert.equal(normalizeStoreSection('grocery'), 'grocery');
+  assert.equal(normalizeStoreSection(' Grocery '), 'grocery');
+  assert.equal(normalizeStoreSection('food'), 'food');
+  assert.equal(normalizeStoreSection('unknown'), 'food');
+  assert.equal(normalizeStoreSection(undefined), 'food');
+
+  assert.equal(getShopSection({ name: 'Hot-N-Cheap' }), 'food');
+  assert.equal(getShopSection({ name: 'Dairy Mart', shopType: 'grocery' }), 'grocery');
 });

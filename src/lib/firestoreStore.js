@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { firestore, isFirebaseConfigured } from './firebase';
+import { normalizeStoreSection, STORE_SECTIONS } from './sectionUtils';
 
 const LOCAL_STORE_KEY = 'nightdrop_local_db_v1';
 const CHANNEL_NAME = 'nightdrop_store_sync';
@@ -227,10 +228,14 @@ export async function updateConfig(patch) {
 }
 
 export async function createShop(shopData) {
+  const shopType = normalizeStoreSection(shopData.shopType);
   const payload = {
     name: String(shopData.name || '').trim(),
     location: String(shopData.location || '').trim(),
-    category: String(shopData.category || 'Food & Snacks').trim(),
+    shopType,
+    category: String(
+      shopData.category || STORE_SECTIONS[shopType].defaultCategory
+    ).trim(),
     description: String(shopData.description || '').trim(),
     isActive: shopData.isActive !== false,
     sortOrder: Number(shopData.sortOrder ?? Date.now()),

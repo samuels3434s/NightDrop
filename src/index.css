@@ -3,11 +3,8 @@
 /*
  * NightDrop Color Palette Tokens
  * ------------------------------
- * Primary: #E23E2D
- * Accent:  #FFB800
- * Surface: #FFFBF5
- * Muted:   #F6EAD9
- * Text:    #231F20
+ * Food (Default): Primary #E23E2D, Accent #FFB800, Surface #FFFBF5, Muted #F6EAD9, Text #231F20
+ * Grocery:        Primary #2F9E44, Accent #F59F00, Surface #FFFFFF, Muted #EEF6EE, Text #1B2A1E
  */
 :root {
   --nd-bg: #fffbf5;
@@ -23,6 +20,23 @@
   --nd-accent-hover: #e6a600;
   --nd-accent-fg: #231f20;
   --nd-success: #15803d;
+  --nd-danger: #be123c;
+}
+
+:root[data-theme='grocery'] {
+  --nd-bg: #ffffff;
+  --nd-surface: #ffffff;
+  --nd-muted: #eef6ee;
+  --nd-border: #c9dfca;
+  --nd-text: #1b2a1e;
+  --nd-text-muted: #4d6551;
+  --nd-primary: #2f9e44;
+  --nd-primary-hover: #258237;
+  --nd-primary-fg: #ffffff;
+  --nd-accent: #f59f00;
+  --nd-accent-hover: #db8d00;
+  --nd-accent-fg: #1b2a1e;
+  --nd-success: #2f9e44;
   --nd-danger: #be123c;
 }
 

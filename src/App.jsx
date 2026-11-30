@@ -18,9 +18,11 @@ import {
   Search,
   Send,
   ShoppingBag,
+  ShoppingBasket,
   Sparkles,
   Store,
   Trash2,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { CartPanel } from './components/CartPanel';
@@ -48,6 +50,7 @@ import {
   makeCartKey,
   parseCartKey,
 } from './lib/priceUtils';
+import { getShopSection, normalizeStoreSection } from './lib/sectionUtils';
 import { getEffectiveDeliveryStatus } from './lib/timeUtils';
 import {
   buildWhatsAppUrl,
@@ -73,6 +76,15 @@ function readTermsFromUrl() {
   }
 }
 
+function readSectionFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return normalizeStoreSection(params.get('section'));
+  } catch {
+    return 'food';
+  }
+}
+
 export default function App() {
   const [store, setStore] = useState({
     config: DEFAULT_CONFIG,
@@ -88,6 +100,7 @@ export default function App() {
   const [orderHistory, setOrderHistory] = useState(() => loadOrderHistory());
 
   // Navigation: null = Home shops directory, string = Dedicated Shop Page
+  const [storeSection, setStoreSection] = useState(() => readSectionFromUrl());
   const [activeShopId, setActiveShopId] = useState(() => readShopIdFromUrl());
   const [showTerms, setShowTerms] = useState(() => readTermsFromUrl());
   const [homeSearch, setHomeSearch] = useState('');
@@ -141,7 +154,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const root = document.documentElement;
+    if (storeSection === 'grocery') {
+      root.setAttribute('data-theme', 'grocery');
+    } else {
+      root.removeAttribute('data-theme');
+    }
+    return () => root.removeAttribute('data-theme');
+  }, [storeSection]);
+
+  useEffect(() => {
     const onPopState = () => {
+      setStoreSection(readSectionFromUrl());
       setActiveShopId(readShopIdFromUrl());
       setShowTerms(readTermsFromUrl());
       setShopSearch('');
@@ -153,6 +177,9 @@ export default function App() {
   }, []);
 
   const openShop = (shopId) => {
+    const targetShop = store.shops.find((s) => s.id === shopId);
+    const nextSection = targetShop ? getShopSection(targetShop) : storeSection;
+    setStoreSection(nextSection);
     setShowTerms(false);
     setActiveShopId(shopId);
     setShopSearch('');
@@ -165,7 +192,12 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.delete('page');
     url.searchParams.set('shop', shopId);
-    window.history.pushState({ shopId }, '', url.toString());
+    if (nextSection === 'grocery') {
+      url.searchParams.set('section', 'grocery');
+    } else {
+      url.searchParams.delete('section');
+    }
+    window.history.pushState({ shopId, section: nextSection }, '', url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -189,8 +221,37 @@ export default function App() {
     const url = new URL(window.location.href);
     url.searchParams.delete('shop');
     url.searchParams.delete('page');
-    window.history.pushState({}, '', url.toString());
+    if (storeSection === 'grocery') {
+      url.searchParams.set('section', 'grocery');
+    } else {
+      url.searchParams.delete('section');
+    }
+    window.history.pushState({ section: storeSection }, '', url.toString());
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const switchSection = (nextRawSection) => {
+    const nextSection = normalizeStoreSection(nextRawSection);
+    const isLeavingDetail = Boolean(activeShopId) || showTerms;
+    setStoreSection(nextSection);
+    setShowTerms(false);
+    setActiveShopId(null);
+    setHomeSearch('');
+    setShopSearch('');
+    setVegFilter('all');
+    setActiveSection('all');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('shop');
+    url.searchParams.delete('page');
+    if (nextSection === 'grocery') {
+      url.searchParams.set('section', 'grocery');
+    } else {
+      url.searchParams.delete('section');
+    }
+    window.history.pushState({ section: nextSection }, '', url.toString());
+    if (isLeavingDetail) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleUpdateQty = (itemKey, nextQty) => {
@@ -271,11 +332,31 @@ export default function App() {
     [store.shops, activeShopId]
   );
 
+  // Sync palette/section automatically when opening a direct shop link (?shop=...)
+  useEffect(() => {
+    if (!activeShop) return;
+    const shopSec = getShopSection(activeShop);
+    if (shopSec !== storeSection) {
+      setStoreSection(shopSec);
+    }
+  }, [activeShop, storeSection]);
+
+  const sectionShopCounts = useMemo(() => {
+    let food = 0;
+    let grocery = 0;
+    for (const shop of store.shops) {
+      if (getShopSection(shop) === 'grocery') grocery += 1;
+      else food += 1;
+    }
+    return { food, grocery };
+  }, [store.shops]);
+
   // Home page shop cards with item counts, section previews & search matching
   const homeShopCards = useMemo(() => {
     const q = homeSearch.trim().toLowerCase();
 
     return store.shops
+      .filter((shop) => getShopSection(shop) === storeSection)
       .map((shop) => {
         const allShopItems = store.menuItems.filter(
           (m) => m.shopId === shop.id
@@ -317,7 +398,7 @@ export default function App() {
         };
       })
       .filter((s) => s.matches);
-  }, [store.shops, store.menuItems, homeSearch, cart, customItems]);
+  }, [store.shops, store.menuItems, storeSection, homeSearch, cart, customItems]);
 
   // Dedicated Shop Page items & sections
   const activeShopSections = useMemo(() => {
@@ -619,6 +700,69 @@ export default function App() {
                 </span>
               )}
             </button>
+          </div>
+        </div>
+
+        {/* Top Food / Grocery Switcher */}
+        <div className="border-t border-nd-border/70 bg-nd-surface/90">
+          <div className="max-w-7xl mx-auto px-4 py-2 flex items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Store category"
+              className="inline-flex items-center rounded-xl bg-nd-muted border border-nd-border p-1 gap-1 w-full sm:w-auto"
+            >
+              {[
+                {
+                  id: 'food',
+                  label: 'Food',
+                  icon: UtensilsCrossed,
+                  count: sectionShopCounts.food,
+                },
+                {
+                  id: 'grocery',
+                  label: 'Grocery',
+                  icon: ShoppingBasket,
+                  count: sectionShopCounts.grocery,
+                },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const isActive = storeSection === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => switchSection(tab.id)}
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 rounded-lg px-4 py-1.5 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                      isActive
+                        ? 'bg-nd-primary text-nd-primary-fg shadow-sm'
+                        : 'text-nd-text-muted hover:text-nd-text'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                          isActive
+                            ? 'bg-white/20 text-nd-primary-fg'
+                            : 'bg-nd-surface text-nd-text-muted border border-nd-border/80'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="hidden md:block text-xs font-medium text-nd-text-muted">
+              {storeSection === 'grocery'
+                ? 'Fresh groceries, dairy, snacks & daily essentials'
+                : 'Hot food, rolls, momos, dosa & late-night cravings'}
+            </p>
           </div>
         </div>
       </header>
@@ -1393,7 +1537,11 @@ export default function App() {
                         type="text"
                         value={homeSearch}
                         onChange={(e) => setHomeSearch(e.target.value)}
-                        placeholder="Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)"
+                        placeholder={
+                          storeSection === 'grocery'
+                            ? 'Search grocery stores, milk, bread, snacks, essentials...'
+                            : 'Search shops, dishes, or locations (Gokalpur, Mastana Chowk...)'
+                        }
                         className="w-full rounded-xl bg-white border border-nd-border pl-9 pr-3 py-2.5 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary"
                       />
                     </div>
@@ -1403,25 +1551,39 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-nd-accent hover:bg-nd-accent-hover text-nd-accent-fg font-bold px-3.5 py-2.5 text-xs whitespace-nowrap transition"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-nd-primary" />
-                        <span>Order from Any Shop</span>
+                        <span>
+                          {storeSection === 'grocery'
+                            ? 'Order Any Grocery'
+                            : 'Order from Any Shop'}
+                        </span>
                       </a>
                     )}
                   </div>
                   <p className="text-[11px] text-nd-text-muted px-0.5">
-                    Tap any shop to open its full menu, or use Custom Order below for any shop between Gokalpur &amp; Mastana Chowk.
+                    {storeSection === 'grocery'
+                      ? 'Tap any grocery store to open its items, or use Custom Order below for any local kirana/mart between Gokalpur & Mastana Chowk.'
+                      : 'Tap any shop to open its full menu, or use Custom Order below for any shop between Gokalpur & Mastana Chowk.'}
                   </p>
                 </div>
 
-                {store.shops.length === 0 ? (
-                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-12 text-center space-y-3">
+                {sectionShopCounts[storeSection] === 0 ? (
+                  <div className="rounded-2xl bg-nd-muted/60 border border-nd-border p-10 sm:p-12 text-center space-y-3">
                     <div className="w-12 h-12 mx-auto rounded-2xl bg-nd-accent/35 border border-nd-accent flex items-center justify-center text-nd-primary">
-                      <Store className="w-6 h-6" />
+                      {storeSection === 'grocery' ? (
+                        <ShoppingBasket className="w-6 h-6" />
+                      ) : (
+                        <Store className="w-6 h-6" />
+                      )}
                     </div>
                     <h2 className="text-base font-bold text-nd-text">
-                      No shops listed yet
+                      {storeSection === 'grocery'
+                        ? 'No grocery stores listed yet'
+                        : 'No food shops listed yet'}
                     </h2>
                     <p className="text-xs text-nd-text-muted max-w-sm mx-auto">
-                      Shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.
+                      {storeSection === 'grocery'
+                        ? 'Grocery stores between Gokalpur and Mastana Chowk will appear here soon. Meanwhile, use Custom Order below to get milk, snacks, or daily essentials from any nearby kirana store!'
+                        : 'Food shops and late-night menus between Gokalpur and Mastana Chowk will appear here as soon as they go live.'}
                     </p>
                   </div>
                 ) : homeShopCards.length === 0 ? (
@@ -1545,10 +1707,20 @@ export default function App() {
                       </div>
                       <div className="space-y-1">
                         <h2 className="text-base sm:text-lg font-extrabold text-nd-text">
-                          Custom Order — Order from Any Shop
+                          {storeSection === 'grocery'
+                            ? 'Custom Grocery — Order from Any Kirana / Mart'
+                            : 'Custom Order — Order from Any Shop'}
                         </h2>
                         <p className="text-xs text-nd-text-muted leading-relaxed">
-                          Want something from a restaurant or shop not listed above (for example, <strong>Aloo Paratha from Punjab Daawat</strong>)? Enter the shop &amp; item below — we verify the shop &amp; item, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
+                          {storeSection === 'grocery' ? (
+                            <>
+                              Need milk, bread, snacks, cold drinks, or daily essentials from a store not listed above (for example, <strong>Mother Dairy or a nearby kirana</strong>)? Enter the store &amp; item below — we verify availability, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
+                            </>
+                          ) : (
+                            <>
+                              Want something from a restaurant or shop not listed above (for example, <strong>Aloo Paratha from Punjab Daawat</strong>)? Enter the shop &amp; item below — we verify the shop &amp; item, confirm total + delivery fee on WhatsApp, pick it up, and deliver it to you.
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -1575,7 +1747,11 @@ export default function App() {
                           value={anyShopName}
                           onChange={(e) => setAnyShopName(e.target.value)}
                           disabled={!deliveryStatus.isOpen}
-                          placeholder="Shop Name * (e.g. Punjab Daawat)"
+                          placeholder={
+                            storeSection === 'grocery'
+                              ? 'Store Name * (e.g. Gupta Kirana, Dairy Booth)'
+                              : 'Shop Name * (e.g. Punjab Daawat)'
+                          }
                           className="rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
                           required
                         />
@@ -1595,7 +1771,11 @@ export default function App() {
                           value={anyItemName}
                           onChange={(e) => setAnyItemName(e.target.value)}
                           disabled={!deliveryStatus.isOpen}
-                          placeholder="Item Name * (e.g. Aloo Paratha, Cold Coffee)"
+                          placeholder={
+                            storeSection === 'grocery'
+                              ? 'Item Name * (e.g. Amul Milk 1L, Brown Bread, Eggs)'
+                              : 'Item Name * (e.g. Aloo Paratha, Cold Coffee)'
+                          }
                           className="flex-1 rounded-xl bg-white border border-nd-border px-3 py-2 text-sm text-nd-text placeholder:text-nd-text-muted/65 focus:outline-none focus:border-nd-primary disabled:opacity-50"
                           required
                         />
