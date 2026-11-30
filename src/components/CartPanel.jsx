@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { getItemVariants, parseCartKey } from '../lib/priceUtils';
+import { getEffectiveShopStatus } from '../lib/timeUtils';
 import { VegBadge } from './VegBadge';
 
 export function CartPanel({
@@ -21,6 +22,7 @@ export function CartPanel({
   menuItems,
   config,
   deliveryStatus,
+  now,
   customer,
   onCustomerChange,
   onUpdateQty,
@@ -64,10 +66,14 @@ export function CartPanel({
         (variantIndex !== null && !selectedVariant) ||
         (variantIndex === null && variants.length > 1);
 
+      const shopStatus = shop
+        ? getEffectiveShopStatus(shop, deliveryStatus, now)
+        : null;
+
       if (
         !item ||
         !shop ||
-        !shop.isActive ||
+        !shopStatus?.isOpen ||
         !item.isAvailable ||
         variantInvalid
       ) {
@@ -79,8 +85,8 @@ export function CartPanel({
           reason:
             !item || !shop
               ? 'Item no longer exists'
-              : !shop.isActive
-              ? `${shop.name} is currently off`
+              : !shopStatus?.isOpen
+              ? shopStatus?.reason || `${shop.name} is currently closed`
               : variantInvalid
               ? 'Selected option updated'
               : 'Out of stock',
@@ -186,8 +192,11 @@ export function CartPanel({
       }
 
       const shop = shopMap.get(custom.shopId);
+      const shopStatus = shop
+        ? getEffectiveShopStatus(shop, deliveryStatus, now)
+        : null;
 
-      if (!shop || !shop.isActive) {
+      if (!shop || !shopStatus?.isOpen) {
         unavailable.push({
           kind: 'custom',
           key: custom.id,
@@ -195,7 +204,7 @@ export function CartPanel({
           name: `${custom.name} (Custom)`,
           reason: !shop
             ? 'Shop no longer exists'
-            : `${shop.name} is currently off`,
+            : shopStatus?.reason || `${shop.name} is currently closed`,
         });
         continue;
       }
@@ -228,7 +237,7 @@ export function CartPanel({
       totalCount: count,
       hasItems: count > 0,
     };
-  }, [cart, customItems, shops, menuItems, config.allowCustomShopOrders]);
+  }, [cart, customItems, shops, menuItems, config.allowCustomShopOrders, deliveryStatus, now]);
 
   const deliveryFeeLabel = config.deliveryFeeLabel || 'As low as ₹20';
 

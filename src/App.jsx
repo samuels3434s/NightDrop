@@ -56,7 +56,10 @@ import {
   parseCartKey,
 } from './lib/priceUtils';
 import { getShopSection, normalizeStoreSection } from './lib/sectionUtils';
-import { getEffectiveDeliveryStatus } from './lib/timeUtils';
+import {
+  getEffectiveDeliveryStatus,
+  getEffectiveShopStatus,
+} from './lib/timeUtils';
 import {
   buildWhatsAppUrl,
   formatWhatsAppOrderMessage,
@@ -498,7 +501,10 @@ export default function App() {
       const { itemId, variantIndex } = parseCartKey(cartKey);
       const item = itemMap.get(itemId);
       const shop = item ? shopMap.get(item.shopId) : null;
-      if (item && shop && shop.isActive && item.isAvailable) {
+      const shopStatus = shop
+        ? getEffectiveShopStatus(shop, deliveryStatus, now)
+        : null;
+      if (item && shop && shopStatus?.isOpen && item.isAvailable) {
         const variants = getItemVariants(item);
         const variant =
           variantIndex !== null ? variants[variantIndex] || null : null;
@@ -518,7 +524,7 @@ export default function App() {
         continue;
       }
       const shop = shopMap.get(custom.shopId);
-      if (shop && shop.isActive) {
+      if (shop && getEffectiveShopStatus(shop, deliveryStatus, now).isOpen) {
         customCount += custom.quantity;
       }
     }
@@ -530,6 +536,8 @@ export default function App() {
     store.menuItems,
     store.shops,
     store.config.allowCustomShopOrders,
+    deliveryStatus,
+    now,
   ]);
 
   const handleAddGroceryItem = (e) => {
@@ -600,7 +608,8 @@ export default function App() {
 
   const handleAddCustomItem = (e) => {
     e.preventDefault();
-    if (!activeShop || !deliveryStatus.isOpen || !activeShop.isActive) return;
+    if (!activeShop) return;
+    if (!getEffectiveShopStatus(activeShop, deliveryStatus, now).isOpen) return;
     const cleanName = customName.trim();
     if (cleanName.length < 2) return;
 
@@ -1226,8 +1235,12 @@ export default function App() {
             ) : activeShop ? (
               /* ==================== DEDICATED SHOP PAGE ==================== */
               (() => {
-                const shopEffectivelyOpen =
-                  deliveryStatus.isOpen && activeShop.isActive;
+                const shopStatus = getEffectiveShopStatus(
+                  activeShop,
+                  deliveryStatus,
+                  now
+                );
+                const shopEffectivelyOpen = shopStatus.isOpen;
 
                 return (
                   <div className="space-y-5">
@@ -1264,11 +1277,7 @@ export default function App() {
                               : 'bg-rose-100 text-rose-800 border-rose-300'
                           }`}
                         >
-                          {!deliveryStatus.isOpen
-                            ? 'Deliveries Paused'
-                            : activeShop.isActive
-                            ? 'Accepting Orders'
-                            : 'Deliveries Off'}
+                          {shopStatus.badgeText}
                         </span>
                       </div>
 
@@ -1286,7 +1295,22 @@ export default function App() {
                             ? 'section'
                             : 'sections'}
                         </span>
+                        {shopStatus.scheduleLabel && (
+                          <>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-nd-primary">
+                              <Clock className="w-3 h-3" />
+                              {shopStatus.scheduleLabel}
+                            </span>
+                          </>
+                        )}
                       </div>
+
+                      {shopStatus.autoClosed && (
+                        <p className="text-xs font-semibold text-rose-800 bg-rose-100 border border-rose-300 rounded-xl px-3 py-2">
+                          {shopStatus.reason}
+                        </p>
+                      )}
 
                       {activeShop.description && (
                         <p className="text-xs sm:text-sm text-nd-text-muted pt-1">
@@ -1516,13 +1540,9 @@ export default function App() {
 
                                         {!hasVariants && (
                                           <div className="shrink-0 pt-0.5">
-                                            {!deliveryStatus.isOpen ? (
+                                            {!shopEffectivelyOpen ? (
                                               <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                                Paused
-                                              </span>
-                                            ) : !activeShop.isActive ? (
-                                              <span className="inline-block text-[11px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-2.5 py-1.5 rounded-lg">
-                                                Shop Off
+                                                {shopStatus.shortBadge}
                                               </span>
                                             ) : !item.isAvailable ? (
                                               <span className="inline-block text-[11px] font-bold text-nd-text-muted bg-nd-muted border border-nd-border px-2.5 py-1.5 rounded-lg">
@@ -1578,19 +1598,17 @@ export default function App() {
                                           (!shopEffectivelyOpen ||
                                             !item.isAvailable) && (
                                             <div className="shrink-0 pt-0.5">
-                                              <span
-                                                className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
-                                                  !shopEffectivelyOpen
-                                                    ? 'text-rose-800 bg-rose-100 border-rose-300'
-                                                    : 'text-nd-text-muted bg-nd-muted border-nd-border'
-                                                }`}
-                                              >
-                                                {!deliveryStatus.isOpen
-                                                  ? 'Paused'
-                                                  : !activeShop.isActive
-                                                  ? 'Shop Off'
-                                                  : 'Out of Stock'}
-                                              </span>
+                                                <span
+                                                  className={`inline-block text-[11px] font-bold px-2.5 py-1.5 rounded-lg border ${
+                                                    !shopEffectivelyOpen
+                                                      ? 'text-rose-800 bg-rose-100 border-rose-300'
+                                                      : 'text-nd-text-muted bg-nd-muted border-nd-border'
+                                                  }`}
+                                                >
+                                                  {!shopEffectivelyOpen
+                                                    ? shopStatus.shortBadge
+                                                    : 'Out of Stock'}
+                                                </span>
                                             </div>
                                           )}
                                       </div>
@@ -1770,9 +1788,7 @@ export default function App() {
                             <span>
                               {shopEffectivelyOpen
                                 ? 'Add Custom Item to Cart'
-                                : !deliveryStatus.isOpen
-                                ? 'Deliveries Paused'
-                                : 'Shop Currently Off'}
+                                : shopStatus.badgeText}
                             </span>
                           </button>
 
@@ -2098,8 +2114,12 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {homeShopCards.map((shop) => {
-                      const shopEffectivelyOpen =
-                        deliveryStatus.isOpen && shop.isActive;
+                      const shopStatus = getEffectiveShopStatus(
+                        shop,
+                        deliveryStatus,
+                        now
+                      );
+                      const shopEffectivelyOpen = shopStatus.isOpen;
 
                       return (
                         <button
@@ -2124,11 +2144,7 @@ export default function App() {
                                     : 'bg-rose-100 text-rose-800 border-rose-300'
                                 }`}
                               >
-                                {!deliveryStatus.isOpen
-                                  ? 'Deliveries Paused'
-                                  : shop.isActive
-                                  ? 'Accepting Orders'
-                                  : 'Deliveries Off'}
+                                {shopStatus.badgeText}
                               </span>
                             </div>
 
@@ -2139,6 +2155,15 @@ export default function App() {
                               </span>
                               <span>·</span>
                               <span>{shop.category}</span>
+                              {shopStatus.scheduleLabel && (
+                                <>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1 font-semibold text-nd-primary">
+                                    <Clock className="w-3 h-3" />
+                                    {shopStatus.scheduleLabel}
+                                  </span>
+                                </>
+                              )}
                             </div>
 
                             {shop.description && (
@@ -2395,6 +2420,7 @@ export default function App() {
               menuItems={store.menuItems}
               config={store.config}
               deliveryStatus={deliveryStatus}
+              now={now}
               customer={customer}
               onCustomerChange={handleCustomerChange}
               onUpdateQty={handleUpdateQty}
@@ -2554,6 +2580,7 @@ export default function App() {
               menuItems={store.menuItems}
               config={store.config}
               deliveryStatus={deliveryStatus}
+              now={now}
               customer={customer}
               onCustomerChange={handleCustomerChange}
               onUpdateQty={handleUpdateQty}

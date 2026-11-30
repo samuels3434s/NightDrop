@@ -312,6 +312,9 @@ export async function createShop(shopData) {
     ).trim(),
     description: String(shopData.description || '').trim(),
     isActive: shopData.isActive !== false,
+    autoCloseEnabled: Boolean(shopData.autoCloseEnabled),
+    openTime: String(shopData.openTime || '20:30').trim() || '20:30',
+    closeTime: String(shopData.closeTime || '23:30').trim() || '23:30',
     sortOrder: Number(shopData.sortOrder ?? Date.now()),
     createdAt: new Date().toISOString(),
   };

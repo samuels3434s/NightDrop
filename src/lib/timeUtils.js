@@ -83,3 +83,69 @@ export function getEffectiveDeliveryStatus(config, now = new Date()) {
     reason: 'Deliveries are open now',
   };
 }
+
+/**
+ * Evaluates a single shop's effective open state considering:
+ * 1) Global delivery status
+ * 2) Per-shop master toggle (`isActive`)
+ * 3) Per-shop auto turnoff schedule (`autoCloseEnabled`, `openTime` -> `closeTime` IST)
+ */
+export function getEffectiveShopStatus(
+  shop,
+  deliveryStatus,
+  now = new Date()
+) {
+  if (!deliveryStatus?.isOpen) {
+    return {
+      isOpen: false,
+      autoClosed: false,
+      badgeText: 'Deliveries Paused',
+      shortBadge: 'Paused',
+      reason:
+        deliveryStatus?.reason ||
+        'Deliveries are currently paused. Please check back soon!',
+    };
+  }
+
+  if (!shop || shop.isActive === false) {
+    return {
+      isOpen: false,
+      autoClosed: false,
+      badgeText: 'Deliveries Off',
+      shortBadge: 'Shop Off',
+      reason: `${shop?.name || 'This shop'} is currently turned off.`,
+    };
+  }
+
+  if (shop.autoCloseEnabled) {
+    const start = shop.openTime || '20:30';
+    const end = shop.closeTime || '23:30';
+    const withinWindow = isWithinScheduleWindow(now, start, end);
+    if (!withinWindow) {
+      return {
+        isOpen: false,
+        autoClosed: true,
+        badgeText: 'Closed (Auto-Off)',
+        shortBadge: 'Auto-Off',
+        scheduleLabel: `${formatTime12h(start)} – ${formatTime12h(end)}`,
+        reason: `${shop.name} automatically accepts orders from ${formatTime12h(start)} to ${formatTime12h(end)} IST.`,
+      };
+    }
+    return {
+      isOpen: true,
+      autoClosed: false,
+      badgeText: 'Accepting Orders',
+      shortBadge: 'Open',
+      scheduleLabel: `Auto-off ${formatTime12h(end)}`,
+      reason: `Open until ${formatTime12h(end)} IST`,
+    };
+  }
+
+  return {
+    isOpen: true,
+    autoClosed: false,
+    badgeText: 'Accepting Orders',
+    shortBadge: 'Open',
+    reason: 'Accepting orders now',
+  };
+}

@@ -59,7 +59,11 @@ import {
   getItemVariants,
   parsePriceInput,
 } from './lib/priceUtils';
-import { getEffectiveDeliveryStatus } from './lib/timeUtils';
+import {
+  formatTime12h,
+  getEffectiveDeliveryStatus,
+  getEffectiveShopStatus,
+} from './lib/timeUtils';
 import { generateOrderCode, normalizeWhatsAppNumber } from './lib/whatsapp';
 
 const SESSION_AUTH_KEY = 'nightdrop_admin_unlocked_v1';
@@ -72,6 +76,9 @@ const EMPTY_SHOP_FORM = {
   category: 'Food & Snacks',
   description: '',
   isActive: true,
+  autoCloseEnabled: false,
+  openTime: '20:30',
+  closeTime: '23:30',
 };
 
 const EMPTY_ITEM_FORM = {
@@ -542,10 +549,18 @@ export default function AdminApp() {
           category: shopForm.category.trim() || 'Food & Snacks',
           description: shopForm.description.trim(),
           isActive: shopForm.isActive,
+          autoCloseEnabled: Boolean(shopForm.autoCloseEnabled),
+          openTime: shopForm.openTime || '20:30',
+          closeTime: shopForm.closeTime || '23:30',
         });
         showToast('Shop updated');
       } else {
-        const created = await createShop(shopForm);
+        const created = await createShop({
+          ...shopForm,
+          autoCloseEnabled: Boolean(shopForm.autoCloseEnabled),
+          openTime: shopForm.openTime || '20:30',
+          closeTime: shopForm.closeTime || '23:30',
+        });
         setSelectedShopId(created.id);
         showToast('Shop added');
       }
@@ -1152,6 +1167,59 @@ export default function AdminApp() {
                     />
                     Deliveries ON for this shop
                   </label>
+
+                  <div className="rounded-lg bg-nd-muted/60 border border-nd-border p-2.5 space-y-2">
+                    <label className="flex items-center gap-2 text-xs text-nd-text cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(shopForm.autoCloseEnabled)}
+                        onChange={(e) =>
+                          setShopForm({
+                            ...shopForm,
+                            autoCloseEnabled: e.target.checked,
+                          })
+                        }
+                        className="accent-nd-primary"
+                      />
+                      Auto turnoff outside shop hours (IST)
+                    </label>
+                    {shopForm.autoCloseEnabled && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="block text-[10px] font-semibold text-nd-text-muted mb-0.5">
+                            Opens (IST)
+                          </span>
+                          <input
+                            type="time"
+                            value={shopForm.openTime || '20:30'}
+                            onChange={(e) =>
+                              setShopForm({
+                                ...shopForm,
+                                openTime: e.target.value,
+                              })
+                            }
+                            className="w-full rounded border border-nd-border bg-white px-2 py-1 text-xs text-nd-text"
+                          />
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold text-nd-text-muted mb-0.5">
+                            Auto-Off (IST)
+                          </span>
+                          <input
+                            type="time"
+                            value={shopForm.closeTime || '23:30'}
+                            onChange={(e) =>
+                              setShopForm({
+                                ...shopForm,
+                                closeTime: e.target.value,
+                              })
+                            }
+                            className="w-full rounded border border-nd-border bg-white px-2 py-1 text-xs text-nd-text"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   <div className="flex gap-2 pt-1">
                     <button
                       type="submit"
@@ -1206,6 +1274,12 @@ export default function AdminApp() {
                               <MapPin className="w-3 h-3 text-nd-primary shrink-0" />
                               {shop.location} · {count} items
                             </p>
+                            {shop.autoCloseEnabled && (
+                              <p className="text-[10px] font-bold text-nd-primary flex items-center gap-1 mt-0.5">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                Auto-off {formatTime12h(shop.closeTime || '23:30')} ({formatTime12h(shop.openTime || '20:30')} – {formatTime12h(shop.closeTime || '23:30')})
+                              </p>
+                            )}
                           </div>
 
                           <button
@@ -1236,6 +1310,9 @@ export default function AdminApp() {
                                 category: shop.category || '',
                                 description: shop.description || '',
                                 isActive: shop.isActive,
+                                autoCloseEnabled: Boolean(shop.autoCloseEnabled),
+                                openTime: shop.openTime || '20:30',
+                                closeTime: shop.closeTime || '23:30',
                               });
                               setShowShopForm(true);
                             }}
@@ -1277,32 +1354,134 @@ export default function AdminApp() {
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-nd-border pb-3">
-                    <div>
-                      <h2 className="font-extrabold text-base text-nd-text">
-                        {selectedShop.name} — Menu
-                      </h2>
-                      <p className="text-xs text-nd-text-muted">
-                        {selectedShop.location} ·{' '}
-                        {!selectedShop.isActive
-                          ? 'Shop deliveries OFF'
-                          : deliveryStatus.isOpen
-                          ? 'Shop deliveries ON'
-                          : 'Shop ON (Global deliveries paused)'}
-                      </p>
+                  <div className="space-y-3 border-b border-nd-border pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-extrabold text-base text-nd-text">
+                          {selectedShop.name} — Menu
+                        </h2>
+                        <p className="text-xs text-nd-text-muted">
+                          {selectedShop.location} ·{' '}
+                          {getEffectiveShopStatus(selectedShop, deliveryStatus, now).reason}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingItemId(null);
+                          setItemForm(getRememberedItemDefaults());
+                          setShowItemForm((v) => !v);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-3.5 py-2 text-xs transition cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Menu Item
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingItemId(null);
-                        setItemForm(getRememberedItemDefaults());
-                        setShowItemForm((v) => !v);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-nd-primary hover:bg-nd-primary-hover text-nd-primary-fg font-bold px-3.5 py-2 text-xs transition cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add Menu Item
-                    </button>
+
+                    {/* Quick Per-Shop Auto Turnoff Schedule Controls */}
+                    <div className="rounded-xl bg-nd-surface border border-nd-border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-nd-text cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedShop.autoCloseEnabled)}
+                          onChange={async (e) => {
+                            try {
+                              const next = e.target.checked;
+                              await updateShop(selectedShop.id, {
+                                autoCloseEnabled: next,
+                                openTime: selectedShop.openTime || '20:30',
+                                closeTime: selectedShop.closeTime || '23:30',
+                              });
+                              showToast(
+                                next
+                                  ? `Auto turnoff ON (${formatTime12h(selectedShop.closeTime || '23:30')} IST)`
+                                  : 'Auto turnoff disabled'
+                              );
+                            } catch (err) {
+                              setSyncError(err?.message || 'Failed to update schedule.');
+                            }
+                          }}
+                          className="accent-nd-primary"
+                        />
+                        <Clock className="w-3.5 h-3.5 text-nd-primary" />
+                        <span>Auto Turnoff (IST)</span>
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 text-[11px] text-nd-text-muted">
+                          <span>Open:</span>
+                          <input
+                            type="time"
+                            value={selectedShop.openTime || '20:30'}
+                            onChange={async (e) => {
+                              try {
+                                await updateShop(selectedShop.id, {
+                                  autoCloseEnabled: true,
+                                  openTime: e.target.value,
+                                  closeTime: selectedShop.closeTime || '23:30',
+                                });
+                                showToast('Opening time saved');
+                              } catch (err) {
+                                setSyncError(err?.message || 'Failed to save open time.');
+                              }
+                            }}
+                            className="rounded border border-nd-border bg-white px-2 py-1 text-[11px] font-semibold text-nd-text"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1 text-[11px] text-nd-text-muted">
+                          <span>Auto-Off:</span>
+                          <input
+                            type="time"
+                            value={selectedShop.closeTime || '23:30'}
+                            onChange={async (e) => {
+                              try {
+                                await updateShop(selectedShop.id, {
+                                  autoCloseEnabled: true,
+                                  openTime: selectedShop.openTime || '20:30',
+                                  closeTime: e.target.value,
+                                });
+                                showToast(`Auto-off set to ${formatTime12h(e.target.value)}`);
+                              } catch (err) {
+                                setSyncError(err?.message || 'Failed to save close time.');
+                              }
+                            }}
+                            className="rounded border border-nd-border bg-white px-2 py-1 text-[11px] font-semibold text-nd-text"
+                          />
+                        </div>
+                        {[
+                          { label: '11 PM', val: '23:00' },
+                          { label: '11:30 PM', val: '23:30' },
+                          { label: '12 AM', val: '00:00' },
+                          { label: '1 AM', val: '01:00' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.val}
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateShop(selectedShop.id, {
+                                  autoCloseEnabled: true,
+                                  openTime: selectedShop.openTime || '20:30',
+                                  closeTime: preset.val,
+                                });
+                                showToast(`${selectedShop.name} auto-off: ${preset.label}`);
+                              } catch (err) {
+                                setSyncError(err?.message || 'Failed to set preset.');
+                              }
+                            }}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                              selectedShop.autoCloseEnabled &&
+                              (selectedShop.closeTime || '23:30') === preset.val
+                                ? 'bg-nd-primary text-nd-primary-fg border-nd-primary'
+                                : 'bg-nd-muted text-nd-text-muted border-nd-border hover:text-nd-text'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Add/Edit Item Form */}

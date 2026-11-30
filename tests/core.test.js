@@ -19,6 +19,7 @@ import {
 } from '../src/lib/sectionUtils.js';
 import {
   getEffectiveDeliveryStatus,
+  getEffectiveShopStatus,
   isWithinScheduleWindow,
 } from '../src/lib/timeUtils.js';
 import {
@@ -349,4 +350,44 @@ test('orderUtils computes order totals, monthly totals, and excludes cancelled o
     deliveryFeeTotal: 65,
     totalAmount: 483,
   });
+});
+
+test('getEffectiveShopStatus supports per-shop auto turnoff schedule', () => {
+  const globalOpen = { isOpen: true, mode: 'manual_on', reason: 'Open' };
+  const globalPaused = { isOpen: false, mode: 'manual_off', reason: 'Paused' };
+
+  // 2026-11-30T15:30:00Z = 21:00 IST (9:00 PM)
+  const at9pmIst = new Date('2026-11-30T15:30:00Z');
+  // 2026-11-30T18:15:00Z = 23:45 IST (11:45 PM)
+  const at1145pmIst = new Date('2026-11-30T18:15:00Z');
+
+  const scheduledShop = {
+    name: 'Sardarji Kesar Zayka',
+    isActive: true,
+    autoCloseEnabled: true,
+    openTime: '20:30',
+    closeTime: '23:30',
+  };
+
+  assert.equal(
+    getEffectiveShopStatus(scheduledShop, globalOpen, at9pmIst).isOpen,
+    true
+  );
+  const autoClosed = getEffectiveShopStatus(
+    scheduledShop,
+    globalOpen,
+    at1145pmIst
+  );
+  assert.equal(autoClosed.isOpen, false);
+  assert.equal(autoClosed.autoClosed, true);
+  assert.equal(autoClosed.badgeText, 'Closed (Auto-Off)');
+
+  assert.equal(
+    getEffectiveShopStatus(scheduledShop, globalPaused, at9pmIst).isOpen,
+    false
+  );
+  assert.equal(
+    getEffectiveShopStatus({ ...scheduledShop, isActive: false }, globalOpen, at9pmIst).isOpen,
+    false
+  );
 });
